@@ -1,6 +1,6 @@
-# Sahayak — multilingual AI phone receptionist (Twilio Voice AI Hackathon, Track 1)
+# Daijobu — multilingual AI phone receptionist (Twilio Voice AI Hackathon, Track 1)
 
-Callers speak Hindi, Marathi, English and more — even switching mid-call — and Sahayak replies in the same language, checks real availability, and books appointments.
+Callers speak Hindi, Marathi, English and more — even switching mid-call — and Daijobu replies in the same language, checks real availability, and books appointments.
 
 **Stack:** Twilio Conversation Relay · Python FastAPI WebSocket · Google Gemini (tool calling) · SQLite
 

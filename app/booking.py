@@ -1,11 +1,12 @@
-"""Appointment book. Adapted from Saad-Umar/urdu-voice-agent (MIT).
-SQLite storage so bookings survive restarts."""
+"""Appointment book + the owner's availability.
+Booking logic adapted from Saad-Umar/urdu-voice-agent (MIT); owner availability,
+cancellations and delay notices are Daijobu additions. SQLite so data survives restarts."""
 from __future__ import annotations
 import sqlite3
 from datetime import date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
-TZ = ZoneInfo("Asia/Kolkata")
+from .business import TZ, COUNTRY, SUBDIV
+import holidays as _holidays
 OPEN, CLOSE, SLOT_MINUTES = time(10, 0), time(19, 0), 30
 CLOSED_DAYS = {6}  # Sunday
 SERVICES = ["General consultation", "Dental check-up", "Skin consultation", "Follow-up visit"]
@@ -15,31 +16,119 @@ class AppointmentBook:
     def __init__(self, path: str = "bookings.db"):
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS appts(name TEXT, phone TEXT, service TEXT, start TEXT UNIQUE, lang TEXT)")
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(appts)")}
+        if "status" not in cols:  # migrate older databases
+            self.db.execute("ALTER TABLE appts ADD COLUMN status TEXT DEFAULT 'booked'")
+        # periods when the owner/doctor is unavailable: leave, holiday, emergency
+        if "urgent" not in cols:
+            self.db.execute("ALTER TABLE appts ADD COLUMN urgent INTEGER DEFAULT 0")
+        self.db.execute("CREATE TABLE IF NOT EXISTS blocks(start TEXT, end TEXT, reason TEXT)")
+        # callers Daijobu couldn't fully help, or who asked to be called back
+        self.db.execute("CREATE TABLE IF NOT EXISTS callbacks(phone TEXT, name TEXT, reason TEXT, urgent INTEGER, lang TEXT, at TEXT, done INTEGER DEFAULT 0)")
+        self.holidays = _holidays.country_holidays(COUNTRY, subdiv=SUBDIV)
+        self.db.commit()
+
+    # ---------- availability ----------
+    def _blocked(self, t: datetime) -> str | None:
+        """Return the owner's reason if `t` falls inside an unavailable period."""
+        for s, e, reason in self.db.execute("SELECT start, end, reason FROM blocks"):
+            if datetime.fromisoformat(s) <= t < datetime.fromisoformat(e):
+                return reason
+        return None
+
+    def holiday(self, day: date) -> str | None:
+        """Name of the national/public holiday in the business's country, if any."""
+        return self.holidays.get(day)
 
     def slots_for(self, day: date, now: datetime | None = None) -> list[time]:
-        if day.weekday() in CLOSED_DAYS:
+        if day.weekday() in CLOSED_DAYS or self.holiday(day):
             return []
         now = now or datetime.now(TZ)
-        taken = {r[0] for r in self.db.execute("SELECT start FROM appts WHERE start LIKE ?", (day.isoformat() + "%",))}
+        taken = {r[0] for r in self.db.execute(
+            "SELECT start FROM appts WHERE start LIKE ? AND status='booked'", (day.isoformat() + "%",))}
         out, t = [], datetime.combine(day, OPEN, TZ)
         while t < datetime.combine(day, CLOSE, TZ):
-            if t.isoformat() not in taken and t > now:
+            if t.isoformat() not in taken and t > now and not self._blocked(t):
                 out.append(t.time())
             t += timedelta(minutes=SLOT_MINUTES)
         return out
 
-    def book(self, name, phone, service, day: date, at: time, lang="en-IN", now=None) -> dict:
+    def why_unavailable(self, day: date, at: time) -> str | None:
+        """A caller-friendly reason a slot can't be booked (used by the agent)."""
+        t = datetime.combine(day, at, TZ)
+        if day.weekday() in CLOSED_DAYS:
+            return "The clinic is closed on Sundays."
+        if self.holiday(day):
+            return f"The clinic is closed that day for {self.holiday(day)}."
+        reason = self._blocked(t)
+        if reason:
+            return f"The doctor is unavailable then ({reason})."
+        return None
+
+    # ---------- bookings ----------
+    def book(self, name, phone, service, day: date, at: time, lang="en-IN", now=None, urgent=False) -> dict:
         if service not in SERVICES:
             raise ValueError("Unknown service.")
         if at not in self.slots_for(day, now):
-            raise ValueError("That slot is not available.")
+            raise ValueError(self.why_unavailable(day, at) or "That slot is not available.")
         start = datetime.combine(day, at, TZ)
-        self.db.execute("INSERT INTO appts VALUES(?,?,?,?,?)", (name, phone, service, start.isoformat(), lang))
+        self.db.execute("DELETE FROM appts WHERE start=? AND status!='booked'", (start.isoformat(),))
+        self.db.execute("INSERT INTO appts(name, phone, service, start, lang, status, urgent) VALUES(?,?,?,?,?, 'booked', ?)",
+                        (name, phone, service, start.isoformat(), lang, int(urgent)))
         self.db.commit()
         return {"name": name, "service": service, "when": start.strftime("%A %d %B, %I:%M %p")}
 
+    def cancel(self, phone: str, name: str, day: date, at: time) -> bool:
+        """Customer cancels their own booking. Matches on phone or name + exact time."""
+        start = datetime.combine(day, at, TZ).isoformat()
+        cur = self.db.execute("UPDATE appts SET status='cancelled_by_customer' WHERE status='booked' AND start=? AND (phone=? OR lower(name)=lower(?))",
+                              (start, phone, name))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def find_bookings(self, phone: str, name: str = "") -> list[dict]:
+        rows = self.db.execute("SELECT name, service, start FROM appts WHERE status='booked' AND (phone=? OR lower(name)=lower(?)) ORDER BY start",
+                               (phone, name)).fetchall()
+        return [{"name": n, "service": s, "when": datetime.fromisoformat(t).strftime("%A %d %B, %I:%M %p"),
+                 "day": t[:10], "time": t[11:16]} for n, s, t in rows]
+
+    def add_callback(self, phone, name, reason, urgent=False, lang="en-IN"):
+        self.db.execute("INSERT INTO callbacks(phone, name, reason, urgent, lang, at) VALUES(?,?,?,?,?,?)",
+                        (phone, name, reason, int(urgent), lang, datetime.now(TZ).isoformat()))
+        self.db.commit()
+
+    def open_callbacks(self):
+        return self.db.execute("SELECT phone, name, reason, urgent, lang, at FROM callbacks WHERE done=0 ORDER BY urgent DESC, at").fetchall()
+
     def all(self):
-        return self.db.execute("SELECT name, phone, service, start, lang FROM appts ORDER BY start").fetchall()
+        return self.db.execute("SELECT name, phone, service, start, lang, status FROM appts ORDER BY start").fetchall()
+
+    # ---------- owner side ----------
+    def mark_unavailable(self, start: datetime, end: datetime, reason: str) -> list[dict]:
+        """Owner takes leave / has an emergency. Blocks the period, cancels clashing
+        bookings and returns them so Daijobu can apologise and offer new slots."""
+        self.db.execute("INSERT INTO blocks VALUES(?,?,?)", (start.isoformat(), end.isoformat(), reason))
+        rows = self.db.execute("SELECT name, phone, service, start, lang FROM appts WHERE status='booked' AND start>=? AND start<?",
+                               (start.isoformat(), end.isoformat())).fetchall()
+        self.db.execute("UPDATE appts SET status='cancelled_by_owner' WHERE status='booked' AND start>=? AND start<?",
+                        (start.isoformat(), end.isoformat()))
+        self.db.commit()
+        return [dict(zip(["name", "phone", "service", "start", "lang"], r)) for r in rows]
+
+    def upcoming_between(self, start: datetime, end: datetime) -> list[dict]:
+        rows = self.db.execute("SELECT name, phone, service, start, lang FROM appts WHERE status='booked' AND start>=? AND start<?",
+                               (start.isoformat(), end.isoformat())).fetchall()
+        return [dict(zip(["name", "phone", "service", "start", "lang"], r)) for r in rows]
+
+    def next_free_slots(self, after: datetime, count: int = 3) -> list[datetime]:
+        out, day = [], after.date()
+        for _ in range(14):
+            for t in self.slots_for(day, now=after):
+                out.append(datetime.combine(day, t, TZ))
+                if len(out) == count:
+                    return out
+            day += timedelta(days=1)
+        return out
 
 
 def parse_day(v: str) -> date:

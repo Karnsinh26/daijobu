@@ -1,11 +1,12 @@
 """One caller's conversation: Gemini + tool calling. Transport-agnostic, so the
 same agent runs over a Twilio call or in the text tester (chat_cli.py)."""
 from __future__ import annotations
-import os
+import asyncio, os, re
 from google import genai
 from google.genai import types
 from .booking import SERVICES, AppointmentBook, parse_day, parse_time
 from .prompt import LANGS, system_prompt
+from .business import FALLBACK_LINE
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
@@ -15,28 +16,45 @@ TOOLS = types.Tool(function_declarations=[
         parameters={"type": "object", "properties": {"code": {"type": "string", "enum": list(LANGS)}}, "required": ["code"]}),
     types.FunctionDeclaration(name="check_availability", description="List free appointment times for a day.",
         parameters={"type": "object", "properties": {"day": {"type": "string", "description": "YYYY-MM-DD, 'today' or 'tomorrow'"}}, "required": ["day"]}),
-    types.FunctionDeclaration(name="book_appointment", description="Book once the caller confirmed every detail.",
+    types.FunctionDeclaration(name="book_appointment", description="Two steps: first call with caller_confirmed=false to get the exact read-back text and say it to the caller; after the caller says yes, call again with the SAME details and caller_confirmed=true.",
         parameters={"type": "object", "properties": {
             "name": {"type": "string", "description": "Caller's name in English letters"},
             "service": {"type": "string", "enum": SERVICES},
-            "day": {"type": "string"}, "time": {"type": "string", "description": "24-hour HH:MM"}},
+            "day": {"type": "string"}, "time": {"type": "string", "description": "24-hour HH:MM"},
+            "urgent": {"type": "boolean", "description": "True if the caller said it is urgent (pain, emergency)"},
+            "caller_confirmed": {"type": "boolean", "description": "true ONLY after you read back these exact details and the caller said yes in their latest message"}},
             "required": ["name", "service", "day", "time"]}),
+    types.FunctionDeclaration(name="find_my_bookings", description="Look up the caller's existing bookings (by their phone number, or the name they give).",
+        parameters={"type": "object", "properties": {"name": {"type": "string"}}}),
+    types.FunctionDeclaration(name="cancel_booking", description="Two steps: first call with caller_confirmed=false to get the read-back and ask 'are you sure?'; after the caller says yes in a later message, call again with caller_confirmed=true.",
+        parameters={"type": "object", "properties": {"name": {"type": "string"}, "day": {"type": "string"}, "time": {"type": "string", "description": "24-hour HH:MM"},
+            "caller_confirmed": {"type": "boolean"}},
+            "required": ["day", "time"]}),
+    types.FunctionDeclaration(name="request_owner_callback",
+        description="Use when you are NOT sure, the request is outside what you can do, the caller asks for a human, or it is urgent and no slot fits. The owner will call the caller back.",
+        parameters={"type": "object", "properties": {
+            "name": {"type": "string"}, "reason": {"type": "string", "description": "Short summary for the owner, in English"},
+            "urgent": {"type": "boolean"}}, "required": ["reason"]}),
     types.FunctionDeclaration(name="end_call", description="Hang up after saying goodbye.",
         parameters={"type": "object", "properties": {}}),
 ])
 
 
 class Agent:
-    def __init__(self, book: AppointmentBook, caller: str = "unknown", on_language=None, on_booked=None):
+    def __init__(self, book: AppointmentBook, caller: str = "unknown", on_language=None, on_booked=None, on_callback=None):
         self.client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
         self.book, self.caller = book, caller
         self.lang, self.ended = "en-IN", False
-        self.on_language, self.on_booked = on_language, on_booked
+        self.on_language, self.on_booked, self.on_callback = on_language, on_booked, on_callback
+        self.tool_log: list[str] = []  # for evals
+        self.pending = None   # booking details waiting for the caller's yes
+        self.turn = 0
         self.history: list[types.Content] = []
         self.config = types.GenerateContentConfig(system_instruction=system_prompt(), tools=[TOOLS],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
 
     async def _run_tool(self, name, a):
+        self.tool_log.append(name)
         try:
             if name == "switch_language":
                 self.lang = a["code"]
@@ -47,10 +65,48 @@ class Agent:
                 d = parse_day(a["day"])
                 return {"day": d.isoformat(), "free_slots": [t.strftime("%H:%M") for t in self.book.slots_for(d)]}
             if name == "book_appointment":
-                r = self.book.book(a["name"], self.caller, a["service"], parse_day(a["day"]), parse_time(a["time"]), self.lang)
+                if a["name"].strip().lower() in ("", "visitor", "caller", "guest", "unknown", "访客", "客人", "customer"):
+                    return {"booked": False, "instruction": "Ask the caller for their name first, then read back the details."}
+                d, t = parse_day(a["day"]), parse_time(a["time"])
+                key = (a["name"].strip().lower(), a["service"], d.isoformat(), t.strftime("%H:%M"))
+                if t not in self.book.slots_for(d):
+                    self.pending = None
+                    return {"booked": False, "reason": self.book.why_unavailable(d, t) or "That exact time is not free.",
+                            "free_slots_that_day": [x.strftime("%H:%M") for x in self.book.slots_for(d)],
+                            "instruction": "Tell the caller this exact time is not free and offer these times. Never book a different time without asking."}
+                if not a.get("caller_confirmed") or self.pending is None or self.pending[0] != key or self.pending[1] >= self.turn:
+                    self.pending = (key, self.turn)
+                    when = f"{d.strftime('%A %d %B')} at {t.strftime('%I:%M %p')}"
+                    return {"booked": False, "status": "needs_caller_confirmation",
+                            "read_back": f"{a['name']}, {a['service']}, {when}",
+                            "instruction": "Read these exact details back to the caller in their language and ask them to confirm. Do not say it is booked yet."}
+                self.pending = None
+                r = self.book.book(a["name"], self.caller, a["service"], parse_day(a["day"]), parse_time(a["time"]), self.lang,
+                                   urgent=bool(a.get("urgent")))
                 if self.on_booked:
                     await self.on_booked(r, self.lang)
                 return {"booked": True, **r}
+            if name == "find_my_bookings":
+                return {"bookings": self.book.find_bookings(self.caller, a.get("name", ""))}
+            if name == "cancel_booking":
+                d, t = parse_day(a["day"]), parse_time(a["time"])
+                key = ("cancel", d.isoformat(), t.strftime("%H:%M"))
+                mine = [b for b in self.book.find_bookings(self.caller, a.get("name", "")) if b["day"] == d.isoformat() and b["time"] == t.strftime("%H:%M")]
+                if not mine:
+                    return {"cancelled": False, "reason": "No matching booking found. Use find_my_bookings and ask which one."}
+                if not a.get("caller_confirmed") or self.pending is None or self.pending[0] != key or self.pending[1] >= self.turn:
+                    self.pending = (key, self.turn)
+                    return {"cancelled": False, "status": "needs_caller_confirmation",
+                            "read_back": f"{mine[0]['service']} on {mine[0]['when']}",
+                            "instruction": "Ask the caller to confirm they want to cancel THIS booking. Do not say it is cancelled yet."}
+                self.pending = None
+                ok = self.book.cancel(self.caller, a.get("name", ""), d, t)
+                return {"cancelled": ok} if ok else {"cancelled": False, "reason": "No matching booking found."}
+            if name == "request_owner_callback":
+                self.book.add_callback(self.caller, a.get("name", ""), a["reason"], bool(a.get("urgent")), self.lang)
+                if self.on_callback:
+                    await self.on_callback(a)
+                return {"ok": True, "say": FALLBACK_LINE}
             if name == "end_call":
                 self.ended = True
                 return {"ok": True}
@@ -58,10 +114,24 @@ class Agent:
             return {"error": str(e)}
         return {"error": "unknown tool"}
 
+    async def _generate(self):
+        """Call Gemini; on free-tier rate limits (429) wait the suggested time and retry."""
+        for attempt in range(5):
+            try:
+                return await self.client.aio.models.generate_content(model=MODEL, contents=self.history, config=self.config)
+            except Exception as e:
+                if not any(c in str(e) for c in ("429", "503", "500", "UNAVAILABLE")) or attempt == 4:
+                    raise
+                m = re.search(r"retry in ([\d.]+)s", str(e))
+                wait = float(m.group(1)) + 1 if m else 10 * (attempt + 1)
+                print(f"   ⏳ Gemini busy — retrying in {wait:.0f}s…")
+                await asyncio.sleep(wait)
+
     async def reply(self, user_text: str) -> str:
+        self.turn += 1
         self.history.append(types.Content(role="user", parts=[types.Part(text=user_text)]))
         for _ in range(5):  # allow a few tool rounds
-            resp = await self.client.aio.models.generate_content(model=MODEL, contents=self.history, config=self.config)
+            resp = await self._generate()
             content = resp.candidates[0].content
             self.history.append(content)
             calls = [p.function_call for p in content.parts if p.function_call]

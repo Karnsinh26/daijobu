@@ -1,0 +1,946 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daijobu · Multilingual AI Receptionist</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#F4F3F8',
+        'on-surface': '#1E1916',
+        'surface-container-low': '#F9F9FC',
+        'surface-container': '#FFFFFF',
+        'surface-container-high': '#ECEBF3',
+        'on-surface-variant': '#5B5A6E',
+        'outline': '#847370',
+        'outline-variant': '#E2E1EC',
+        'primary': '#4338CA',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E7E5FB',
+        'on-primary-container': '#231B7A',
+        'secondary': '#E8890C',
+        'on-secondary': '#FFFFFF',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'card-enter': '280ms',
+        'booking-reveal': '420ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'card-enter': '0ms',
+        'booking-reveal': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'card-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'booking-reveal': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+Devanagari:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;600&amp;family=Noto+Sans+Arabic:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    body {
+      font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans SC', 'Noto Sans Arabic', sans-serif;
+      background-color: #F4F3F8;
+      background-image:
+        radial-gradient(circle at 92% 8%, rgba(99, 102, 241, 0.14) 0%, transparent 38%),
+        radial-gradient(circle at 8% 92%, rgba(245, 158, 11, 0.10) 0%, transparent 36%);
+      color: #1E1916;
+    }
+    .script-text {
+      font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans SC', 'Noto Sans Arabic', sans-serif;
+    }
+    .daw-grid-bg {
+      background-image: linear-gradient(to right, rgba(226, 225, 236, 0.7) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgba(226, 225, 236, 0.4) 1px, transparent 1px);
+      background-size: 32px 24px;
+    }
+    @keyframes rowEnter {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    @keyframes bookingSlide {
+      from {
+        opacity: 0;
+        transform: translateY(14px) scale(0.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    .animate-row-enter {
+      animation: rowEnter 280ms cubic-bezier(0.2, 0, 0, 1) forwards;
+    }
+    .animate-booking-slide {
+      animation: bookingSlide 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .orb-sphere {
+      background: radial-gradient(circle at 35% 32%, #A5B4FC 0%, #4338CA 55%, #1E1B4B 100%);
+      box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(67, 56, 202, 0.35);
+      transition: transform 180ms ease-out, box-shadow 180ms ease-out, filter 180ms ease-out;
+    }
+    .orb-speaking {
+      transform: scale(1.1);
+      box-shadow: inset 0 2px 8px rgba(255, 255, 255, 0.45), 0 0 20px rgba(67, 56, 202, 0.6);
+    }
+    .orb-listening {
+      transform: scale(0.96);
+      filter: saturate(0.85);
+      box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 12px rgba(232, 137, 12, 0.45);
+    }
+    .orb-thinking {
+      transform: scale(1.04);
+      box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.4), 0 0 16px rgba(129, 140, 248, 0.55);
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Minimal Editorial Header -->
+    <header class="w-full max-w-[1240px] mx-auto px-gutter-lg md:px-page-margin pt-gutter-lg pb-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <span class="font-headline text-label-lg text-on-surface" data-design-text-token="label-lg">Sunrise Dental Clinic, Badlapur</span>
+        <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">· Twilio Voice AI</span>
+      </div>
+
+      <div class="flex items-center gap-gutter-md min-w-0">
+        <!-- Demo Scenario Switcher -->
+        <div class="hidden sm:flex items-center gap-gutter-xs bg-surface-container border border-outline-variant rounded-full p-gutter-xs shadow-sm" role="group" aria-label="Demo language scenario">
+          <button type="button" data-scenario="marathi" class="scenario-btn px-gutter-md py-gutter-xs rounded-full font-label text-label-sm transition-colors duration-state-change bg-primary-container text-on-primary-container">Hindi → Marathi</button>
+          <button type="button" data-scenario="chinese" class="scenario-btn px-gutter-md py-gutter-xs rounded-full font-label text-label-sm transition-colors duration-state-change text-on-surface-variant hover:text-on-surface">English → 中文</button>
+          <button type="button" data-scenario="arabic" class="scenario-btn px-gutter-md py-gutter-xs rounded-full font-label text-label-sm transition-colors duration-state-change text-on-surface-variant hover:text-on-surface">English → العربية</button>
+        </div>
+
+        <a href="https://github.com/Karnsinh26/sahayak-voice-agent" target="_blank" rel="noopener" class="shrink-0 font-label text-label-lg text-primary hover:underline" data-design-text-token="label-lg">
+          Source on GitHub
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Two-Column Editorial Workspace -->
+    <main class="flex-1 w-full max-w-[1240px] mx-auto px-gutter-lg md:px-page-margin py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
+
+      <!-- LEFT RAIL (4 cols): Brand, Tactile Orb-in-Pill Call Trigger, Status, Timer, 30 Language Chips -->
+      <aside class="lg:col-span-4 flex flex-col gap-gutter-lg lg:sticky lg:top-gutter-lg">
+        <div class="flex flex-col gap-gutter-sm">
+          <h1 class="font-display text-display-lg-mobile md:text-display-lg text-on-surface" data-design-text-token="display-lg">Daijobu</h1>
+          <p class="font-body text-body-md text-on-surface-variant max-w-xs text-pretty" data-design-text-token="body-md">
+            She answers the clinic phone in 30 languages, switches mid-call, and books appointments.
+          </p>
+        </div>
+
+        <!-- Tactile Orb-in-Pill Button + Status -->
+        <div class="flex flex-col items-start gap-gutter-md">
+          <button id="btn-call-toggle" type="button" class="inline-flex items-center gap-gutter-md pl-gutter-sm pr-gutter-lg py-gutter-sm rounded-full bg-surface-container border border-outline-variant shadow-md hover:shadow-lg transition-transform duration-state-change active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span id="pill-orb" class="w-10 h-10 rounded-full orb-sphere flex items-center justify-center shrink-0">
+              <span class="w-2.5 h-2.5 rounded-full bg-surface-container/60"></span>
+            </span>
+            <span id="pill-label" class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">Start call</span>
+          </button>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-sm">
+              <span id="status-line" class="font-headline text-label-lg text-on-surface" data-design-text-token="label-lg">Daijobu is ready</span>
+              <span id="speaking-pill" hidden class="px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">Hindi</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <span id="timer-line" class="font-mono text-mono-md text-on-surface-variant tabular-nums" data-design-text-token="mono-md">0:00 / 0:31</span>
+              <button id="btn-speed" type="button" class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface hover:border-primary transition-colors duration-state-change">1x</button>
+            </div>
+          </div>
+
+          <p class="font-body text-label-sm text-on-surface-variant max-w-xs" data-design-text-token="label-sm">
+            Try switching scenarios above for Devanagari, Chinese, or Arabic RTL. Click the timeline or any turn to jump.
+          </p>
+        </div>
+
+        <!-- 30 Language Chips -->
+        <div class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">30 Supported Languages</span>
+            <button id="btn-toggle-langs" type="button" class="font-label text-label-sm text-primary hover:underline">Show all 30</button>
+          </div>
+          <div id="lang-chips-grid" class="flex flex-wrap gap-gutter-xs"></div>
+        </div>
+      </aside>
+
+      <!-- RIGHT WORKSPACE (8 cols): Sticky White DAW Timeline Card + Editorial Transcript + Booking Card -->
+      <section class="lg:col-span-8 flex flex-col gap-gutter-lg">
+
+        <!-- Sticky White DAW Timeline Card -->
+        <div class="sticky top-gutter-md z-30 bg-surface-container border border-outline-variant rounded-lg shadow-sm p-gutter-md flex flex-col gap-gutter-sm">
+          <!-- Time Ruler: tick per second, label every 5s, aligned with lanes -->
+          <div class="relative h-6" style="margin-left:5rem;margin-right:0.5rem"><div id="ruler" class="absolute inset-0"></div></div>
+          <!-- Dual DAW Lanes with Subtle Grid & Terracotta Playhead -->
+          <div id="daw-track" title="Click anywhere on the timeline to scrub" class="relative daw-grid-bg rounded-md border border-outline-variant/60 p-gutter-sm flex flex-col gap-gutter-sm cursor-pointer overflow-hidden">
+            <!-- Hover Timecode Tooltip -->
+            <div id="timeline-hover-tip" hidden class="absolute top-1 z-30 px-gutter-xs py-0.5 rounded-sm bg-on-surface text-surface font-mono text-mono-sm tabular-nums pointer-events-none -translate-x-1/2">0:00</div>
+
+            <!-- Terracotta Playhead -->
+            <div id="playhead-area" class="absolute top-0 bottom-0 pointer-events-none z-20" style="left:5rem;right:0.5rem"><div id="playhead" class="absolute top-0 bottom-0 w-0.5 -ml-px bg-secondary" style="left: 0%;box-shadow:0 0 8px rgba(232,137,12,.6)">
+              <div class="w-2.5 h-2.5 rounded-full bg-secondary -ml-1 -mt-0.5"></div>
+            </div></div>
+
+            <!-- Daijobu Lane -->
+            <div class="flex items-center gap-gutter-sm h-8">
+              <span class="w-16 shrink-0 font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Daijobu</span>
+              <div id="lane-ai" class="flex-1 h-6 relative flex items-center"></div>
+            </div>
+
+            <!-- Caller Lane -->
+            <div class="flex items-center gap-gutter-sm h-8">
+              <span class="w-16 shrink-0 font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Caller</span>
+              <div id="lane-caller" class="flex-1 h-6 relative flex items-center"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Call Summary Banner (Shown when call ends) -->
+        <div id="call-summary-banner" hidden class="bg-surface-container border border-outline-variant rounded-md px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md shadow-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[20px] text-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            <span id="summary-text" class="font-headline text-label-lg text-on-surface tabular-nums" data-design-text-token="label-lg">Call ended · 0:31 · booking saved</span>
+          </div>
+          <span class="font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Owner dashboard: all bookings + transcripts</span>
+        </div>
+
+        <!-- Editorial Hairline-Divided Transcript Feed -->
+        <div id="transcript-feed" class="flex flex-col">
+          <!-- Empty / Idle Prompt State -->
+          <div id="transcript-idle-hint" class="py-gutter-xl border-b border-outline-variant flex flex-col gap-gutter-xs">
+            <span class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">Ready for live call</span>
+            <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+              Click Start call on the left to watch Daijobu greet the caller, switch languages mid-call, and confirm an appointment.
+            </p>
+          </div>
+        </div>
+
+        <!-- Inline Slot-Checking Tool Call Pill -->
+        <div id="slot-check-pill" hidden class="inline-flex items-center gap-gutter-sm self-start px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant shadow-sm animate-row-enter">
+          <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">calendar_month</span>
+          <span id="slot-check-text" class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Checking clinic calendar…</span>
+        </div>
+
+        <!-- Animated Booking Confirmation Card -->
+        <article id="booking-card" hidden class="bg-surface-container border border-primary/30 rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md animate-booking-slide">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[22px] text-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">verified</span>
+              <h3 class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">Appointment booked</h3>
+            </div>
+            <button id="btn-sms-preview" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-mono text-mono-sm hover:brightness-95 transition-all" data-design-text-token="mono-sm">
+              <span>SMS sent</span>
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">expand_more</span>
+            </button>
+          </header>
+          <div id="booking-details" class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md pt-gutter-sm border-t border-outline-variant"></div>
+          <div id="sms-preview-box" hidden class="bg-surface-container-low border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">Twilio SMS Confirmation Preview</span>
+            <p id="sms-preview-text" class="script-text font-body text-body-md text-on-surface"></p>
+          </div>
+        </article>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const LANGUAGES = [
+        { id: 'en', name: 'English', native: 'English' },
+        { id: 'hi', name: 'Hindi', native: 'हिन्दी' },
+        { id: 'mr', name: 'Marathi', native: 'मराठी' },
+        { id: 'zh', name: 'Chinese', native: '中文' },
+        { id: 'ar', name: 'Arabic', native: 'العربية' },
+        { id: 'es', name: 'Spanish', native: 'Español' },
+        { id: 'ta', name: 'Tamil', native: 'தமிழ்' },
+        { id: 'te', name: 'Telugu', native: 'తెలుగు' },
+        { id: 'bn', name: 'Bengali', native: 'বাংলা' },
+        { id: 'gu', name: 'Gujarati', native: 'ગુજરાતી' },
+        { id: 'kn', name: 'Kannada', native: 'ಕನ್ನಡ' },
+        { id: 'ml', name: 'Malayalam', native: 'മലയാളം' },
+        { id: 'pa', name: 'Punjabi', native: 'ਪੰਜਾਬੀ' },
+        { id: 'ur', name: 'Urdu', native: 'اردو' },
+        { id: 'fr', name: 'French', native: 'Français' },
+        { id: 'de', name: 'German', native: 'Deutsch' },
+        { id: 'ja', name: 'Japanese', native: '日本語' },
+        { id: 'ko', name: 'Korean', native: '한국어' },
+        { id: 'pt', name: 'Portuguese', native: 'Português' },
+        { id: 'ru', name: 'Russian', native: 'Русский' },
+        { id: 'it', name: 'Italian', native: 'Italiano' },
+        { id: 'tr', name: 'Turkish', native: 'Türkçe' },
+        { id: 'vi', name: 'Vietnamese', native: 'Tiếng Việt' },
+        { id: 'th', name: 'Thai', native: 'ไทย' },
+        { id: 'id', name: 'Indonesian', native: 'Bahasa' },
+        { id: 'sw', name: 'Swahili', native: 'Kiswahili' },
+        { id: 'pl', name: 'Polish', native: 'Polski' },
+        { id: 'nl', name: 'Dutch', native: 'Nederlands' },
+        { id: 'tl', name: 'Filipino', native: 'Tagalog' },
+        { id: 'ne', name: 'Nepali', native: 'नेपाली' }
+      ];
+
+      const SCENARIOS = {
+        marathi: {
+          duration: 31,
+          initialLang: 'hi',
+          bookingTime: 26,
+          booking: { name: 'Aarav Sharma', service: 'Dental Checkup', time: 'Tomorrow · 5:00 PM', language: 'Marathi', changed: 'Changed from 10:30 AM by caller' },
+          firstSlot: 'Tomorrow · 10:30 AM',
+          recheck: { at: 22.5, time: 'Tomorrow · 5:00 PM' },
+          turns: [
+            {
+              start: 1, end: 5, speaker: 'ai', langId: 'hi', langName: 'Hindi', switchedFrom: null, latency: '0.5s', rtl: false,
+              original: 'नमस्ते! सनराइज़ डेंटल क्लिनिक में आपका स्वागत है। आज मैं आपकी क्या मदद कर सकती हूँ?',
+              english: 'Hello! Welcome to Sunrise Dental Clinic. How can I help you today?'
+            },
+            {
+              start: 6, end: 12, speaker: 'caller', langId: 'mr', langName: 'Marathi', switchedFrom: 'Hindi', latency: null, rtl: false,
+              original: 'मला उद्या सकाळी १०:३० वाजता दातांच्या तपासणीसाठी अपॉइंटमेंट हवी आहे.',
+              english: 'I would like a dental checkup appointment tomorrow morning at 10:30 AM.'
+            },
+            {
+              start: 13, end: 18, speaker: 'ai', langId: 'mr', langName: 'Marathi', switchedFrom: null, latency: '0.6s', rtl: false,
+              original: 'नक्कीच! उद्या सकाळी १०:३० वाजेचा स्लॉट उपलब्ध आहे. कृपया तुमचे नाव सांगाल का?',
+              english: 'Certainly! Tomorrow at 10:30 AM is available. May I have your name please?'
+            },
+            {
+              start: 19, end: 23, speaker: 'caller', langId: 'mr', langName: 'Marathi', switchedFrom: null, latency: null, rtl: false,
+              original: 'आरव शर्मा. १०:३० चालेल… नाही, थांबा, संध्याकाळी ५ वाजता करा.',
+              english: 'Aarav Sharma. 10:30 works… no wait, make it 5 PM.'
+            },
+            {
+              start: 24, end: 30, speaker: 'ai', langId: 'mr', langName: 'Marathi', switchedFrom: null, latency: '0.5s', rtl: false,
+              original: 'ठीक आहे आरव! संध्याकाळी ५ वाजता डॉक्टर उपलब्ध आहेत. उद्या संध्याकाळी ५ वाजता बुक केलं.',
+              english: 'Okay Aarav! The doctor is available at 5 PM. Booked for tomorrow at 5 PM.'
+            }
+          ]
+        },
+        chinese: {
+          duration: 31,
+          initialLang: 'en',
+          bookingTime: 26,
+          booking: { name: 'Mei Lin', service: 'Teeth Cleaning', time: 'Friday · 2:00 PM', language: 'Chinese' },
+          turns: [
+            {
+              start: 1, end: 5, speaker: 'ai', langId: 'en', langName: 'English', switchedFrom: null, latency: '0.4s', rtl: false,
+              original: 'Hello! Sunrise Dental Clinic speaking. How may I assist you today?',
+              english: 'Hello! Sunrise Dental Clinic speaking. How may I assist you today?'
+            },
+            {
+              start: 6, end: 12, speaker: 'caller', langId: 'zh', langName: 'Chinese', switchedFrom: 'English', latency: null, rtl: false,
+              original: '你好，我想预约这周五下午两点洗牙。',
+              english: 'Hi, I would like to book a teeth cleaning this Friday at 2:00 PM.'
+            },
+            {
+              start: 13, end: 18, speaker: 'ai', langId: 'zh', langName: 'Chinese', switchedFrom: null, latency: '0.6s', rtl: false,
+              original: '好的，这周五下午两点还有空位。请问怎么称呼您？',
+              english: 'Sure, Friday at 2:00 PM is available. May I have your name?'
+            },
+            {
+              start: 19, end: 23, speaker: 'caller', langId: 'zh', langName: 'Chinese', switchedFrom: null, latency: null, rtl: false,
+              original: '我叫林美，请发短信确认给我。',
+              english: 'My name is Mei Lin, please send me an SMS confirmation.'
+            },
+            {
+              start: 24, end: 30, speaker: 'ai', langId: 'zh', langName: 'Chinese', switchedFrom: null, latency: '0.5s', rtl: false,
+              original: '已为您预约本周五下午两点的洗牙服务，确认短信已发送！',
+              english: 'Your teeth cleaning is booked for Friday at 2:00 PM. Confirmation SMS sent!'
+            }
+          ]
+        },
+        arabic: {
+          duration: 31,
+          initialLang: 'en',
+          bookingTime: 26,
+          booking: { name: 'Tariq Al-Mansoor', service: 'Dental Consultation', time: 'Monday · 11:00 AM', language: 'Arabic' },
+          turns: [
+            {
+              start: 1, end: 5, speaker: 'ai', langId: 'en', langName: 'English', switchedFrom: null, latency: '0.4s', rtl: false,
+              original: 'Hello! Sunrise Dental Clinic. How can I help you today?',
+              english: 'Hello! Sunrise Dental Clinic. How can I help you today?'
+            },
+            {
+              start: 6, end: 12, speaker: 'caller', langId: 'ar', langName: 'Arabic', switchedFrom: 'English', latency: null, rtl: true,
+              original: 'مرحباً، أريد حجز موعد لاستشارة أسنان يوم الإثنين الساعة ١١ صباحاً.',
+              english: 'Hello, I would like to book a dental consultation on Monday at 11:00 AM.'
+            },
+            {
+              start: 13, end: 18, speaker: 'ai', langId: 'ar', langName: 'Arabic', switchedFrom: null, latency: '0.6s', rtl: true,
+              original: 'بكل سرور! الموعد متاح يوم الإثنين الساعة ١١ صباحاً. ما اسمك الكريم؟',
+              english: 'With pleasure! Monday at 11:00 AM is open. May I have your name?'
+            },
+            {
+              start: 19, end: 23, speaker: 'caller', langId: 'ar', langName: 'Arabic', switchedFrom: null, latency: null, rtl: true,
+              original: 'طارق المنصور. يرجى إرسال رسالة تأكيد.',
+              english: 'Tariq Al-Mansoor. Please send a confirmation message.'
+            },
+            {
+              start: 24, end: 30, speaker: 'ai', langId: 'ar', langName: 'Arabic', switchedFrom: null, latency: '0.5s', rtl: true,
+              original: 'تم تأكيد موعدك يوم الإثنين الساعة ١١ صباحاً يا طارق. تم إرسال الرسالة!',
+              english: 'Your appointment on Monday at 11:00 AM is confirmed, Tariq. SMS sent!'
+            }
+          ]
+        }
+      };
+
+      let currentScenarioKey = 'marathi';
+      let callState = 'idle'; // 'idle' | 'live' | 'ended'
+      let elapsed = 0;
+      let playbackSpeed = 1;
+      let showAllLangs = false;
+      let timerInterval = null;
+      let renderedTurnIndices = new Set();
+      let bookingShown = false;
+
+      const btnCallToggle = document.getElementById('btn-call-toggle');
+      const pillOrb = document.getElementById('pill-orb');
+      const pillLabel = document.getElementById('pill-label');
+      const statusLine = document.getElementById('status-line');
+      const speakingPill = document.getElementById('speaking-pill');
+      const timerLine = document.getElementById('timer-line');
+      const btnSpeed = document.getElementById('btn-speed');
+      const btnToggleLangs = document.getElementById('btn-toggle-langs');
+      const langChipsGrid = document.getElementById('lang-chips-grid');
+      const dawTrack = document.getElementById('daw-track');
+      const timelineHoverTip = document.getElementById('timeline-hover-tip');
+      const playhead = document.getElementById('playhead');
+      const laneAi = document.getElementById('lane-ai');
+      const laneCaller = document.getElementById('lane-caller');
+      const transcriptFeed = document.getElementById('transcript-feed');
+      const transcriptIdleHint = document.getElementById('transcript-idle-hint');
+      const slotCheckPill = document.getElementById('slot-check-pill');
+      const slotCheckText = document.getElementById('slot-check-text');
+      const bookingCard = document.getElementById('booking-card');
+      const bookingDetails = document.getElementById('booking-details');
+      const btnSmsPreview = document.getElementById('btn-sms-preview');
+      const smsPreviewBox = document.getElementById('sms-preview-box');
+      const smsPreviewText = document.getElementById('sms-preview-text');
+      const callSummaryBanner = document.getElementById('call-summary-banner');
+      const summaryText = document.getElementById('summary-text');
+
+      const SMS_PREVIEWS = {
+        marathi: 'सनराइज़ डेंटल क्लिनिक: आरव शर्मा, तुमची दातांच्या तपासणीची अपॉइंटमेंट उद्या संध्याकाळी ५:०० वाजता कन्फर्म झाली आहे.',
+        chinese: 'Sunrise Dental Clinic：林美您好，您本周五下午2:00的洗牙预约已确认。',
+        arabic: 'عيادة صن رايز للأسنان: طارق المنصور، تم تأكيد موعدك يوم الإثنين الساعة ١١:٠٠ صباحاً.'
+      };
+
+      function renderChips() {
+        langChipsGrid.innerHTML = '';
+        LANGUAGES.forEach((lang, idx) => {
+          const chip = document.createElement('span');
+          chip.dataset.langId = lang.id;
+          const hiddenClass = (!showAllLangs && idx >= 10) ? ' hidden' : '';
+          chip.className = `lang-chip inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant text-on-surface-variant font-label text-label-sm transition-colors duration-state-change${hiddenClass}`;
+          chip.textContent = lang.native;
+          langChipsGrid.appendChild(chip);
+        });
+        btnToggleLangs.textContent = showAllLangs ? 'Show fewer' : 'Show all 30';
+      }
+
+      btnToggleLangs.addEventListener('click', () => {
+        showAllLangs = !showAllLangs;
+        const activeIds = new Set();
+        langChipsGrid.querySelectorAll('.lang-chip').forEach((c) => {
+          if (c.classList.contains('bg-primary')) activeIds.add(c.dataset.langId);
+        });
+        renderChips();
+        activeIds.forEach((id) => highlightChip(id));
+      });
+
+      function highlightChip(langId) {
+        langChipsGrid.querySelectorAll('.lang-chip').forEach((chip) => {
+          if (chip.dataset.langId === langId) {
+            chip.classList.remove('hidden');
+            chip.className = 'lang-chip inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-primary text-on-primary border border-primary font-label text-label-sm transition-colors duration-state-change';
+          }
+        });
+      }
+
+      function resetChips() {
+        renderChips();
+      }
+
+      function buildTimelineBlocks(scenario) {
+        laneAi.innerHTML = '';
+        laneCaller.innerHTML = '';
+        buildRuler(scenario);
+        const total = scenario.duration;
+
+        scenario.turns.forEach((turn, idx) => {
+          const leftPct = (turn.start / total) * 100;
+          const widthPct = ((turn.end - turn.start) / total) * 100;
+          const container = turn.speaker === 'ai' ? laneAi : laneCaller;
+          const block = document.createElement('div');
+          block.dataset.turnIdx = idx;
+          block.title = `Jump to ${formatTime(turn.start)} (${turn.langName})`;
+          block.className = 'absolute top-0 bottom-0 rounded-sm flex items-center gap-0.5 px-1 overflow-hidden';
+          block.style.opacity = '0';
+          block.style.left = `${leftPct}%`;
+          block.style.width = '0%';
+          block.style.backgroundColor = turn.speaker === 'ai' ? 'rgba(67, 56, 202, 0.10)' : 'rgba(232, 137, 12, 0.12)';
+          block.style.border = turn.speaker === 'ai' ? '1px solid rgba(67, 56, 202, 0.5)' : '1px solid rgba(232, 137, 12, 0.55)';
+
+          const barCount = Math.max(6, Math.floor((turn.end - turn.start) * 3));
+          for (let b = 0; b < barCount; b++) {
+            const bar = document.createElement('span');
+            const h = 28 + ((b * 37 + idx * 19) % 68);
+            bar.className = 'rounded-full shrink-0'; bar.style.width = '3px'; bar.style.marginRight = '2px';
+            bar.style.height = `${h}%`;
+            bar.style.backgroundColor = turn.speaker === 'ai' ? '#4338CA' : '#E8890C';
+            block.appendChild(bar);
+          }
+
+          // Subtle barge-in / language switch marker on turn 2
+          if (turn.switchedFrom) {
+            const tag = document.createElement('span');
+            tag.className = 'absolute -top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-primary';
+            block.appendChild(tag);
+          }
+
+          container.appendChild(block);
+        });
+      }
+
+      function buildRuler(scenario) {
+        const r = document.getElementById('ruler'); r.innerHTML = '';
+        for (let i = 0; i <= scenario.duration; i++) {
+          const big = i % 5 === 0;
+          const t = document.createElement('div');
+          t.className = 'absolute bottom-0';
+          t.style.left = `${(i / scenario.duration) * 100}%`;
+          t.innerHTML = `<div style="width:1px;height:${big ? 9 : 4}px;background:${big ? '#9A99B3' : '#D3D2E0'}"></div>` +
+            (big ? `<span class="absolute bottom-3 -translate-x-1/2 font-mono text-mono-sm text-on-surface-variant tabular-nums">${formatTime(i)}</span>` : '');
+          r.appendChild(t);
+        }
+      }
+
+      function formatTime(sec) {
+        const s = Math.floor(sec);
+        const mins = Math.floor(s / 60);
+        const rem = s % 60;
+        return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+      }
+
+      function appendTranscriptRow(turn, idx) {
+        const isAi = turn.speaker === 'ai';
+        const row = document.createElement('article');
+        row.dataset.rowIdx = idx;
+        row.className = 'py-gutter-md border-b border-outline-variant grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-start animate-row-enter cursor-pointer hover:bg-surface-container-low/70 transition-colors duration-state-change px-gutter-xs rounded-sm';
+        setTimeout(()=>row.scrollIntoView({block:'nearest',behavior:'smooth'}),30);
+        row.title = `Click to jump to ${formatTime(turn.start)}`;
+        row.addEventListener('click', () => seekToTime(turn.start + 0.1));
+
+        // Left Speaker + Metadata Column
+        const metaCol = document.createElement('div');
+        metaCol.className = 'sm:col-span-3 flex flex-col gap-gutter-xs';
+
+        const speakerEl = document.createElement('span');
+        speakerEl.className = `font-headline text-label-lg ${isAi ? 'text-primary' : 'text-on-surface-variant'}`;
+        speakerEl.textContent = isAi ? 'Daijobu' : 'Caller';
+        metaCol.appendChild(speakerEl);
+
+        const badgesWrap = document.createElement('div');
+        badgesWrap.className = 'flex flex-wrap items-center gap-gutter-xs';
+
+        const langBadge = document.createElement('span');
+        langBadge.className = 'px-gutter-sm py-gutter-xs rounded-full bg-surface-container border border-outline-variant font-label text-label-sm text-on-surface';
+        langBadge.textContent = turn.langName;
+        badgesWrap.appendChild(langBadge);
+
+        if (turn.switchedFrom) {
+          const switchPill = document.createElement('span');
+          switchPill.className = 'px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm';
+          switchPill.textContent = `⇄ from ${turn.switchedFrom}`;
+          badgesWrap.appendChild(switchPill);
+        }
+        metaCol.appendChild(badgesWrap);
+
+        const timeEl = document.createElement('span');
+        timeEl.className = 'font-mono text-mono-sm text-on-surface-variant tabular-nums';
+        timeEl.textContent = turn.latency
+          ? `${formatTime(turn.start)} · ${turn.latency}`
+          : `${formatTime(turn.start)} · ${turn.end - turn.start}s`;
+        metaCol.appendChild(timeEl);
+
+        // Right Content Column (Streaming Interim -> Committed Script + EN Translation)
+        const textCol = document.createElement('div');
+        textCol.className = 'sm:col-span-9 flex flex-col gap-gutter-xs';
+
+        const originalP = document.createElement('p');
+        originalP.id = `turn-orig-${idx}`;
+        originalP.className = 'script-text text-body-lg text-on-surface';
+        if (turn.rtl) {
+          originalP.setAttribute('dir', 'rtl');
+          originalP.classList.add('text-right');
+        }
+        originalP.textContent = '';
+
+        const englishP = document.createElement('p');
+        englishP.id = `turn-en-${idx}`;
+        englishP.className = 'font-body text-body-md text-on-surface-variant';
+        englishP.textContent = '';
+
+        textCol.appendChild(originalP);
+        textCol.appendChild(englishP);
+
+        row.appendChild(metaCol);
+        row.appendChild(textCol);
+        transcriptFeed.appendChild(row);
+      }
+
+      function streamPart(text, progress) {
+        if (progress <= 0) return '';
+        if (progress >= 1) return text;
+        const spaced = text.includes(' ');
+        const units = spaced ? text.split(' ') : Array.from(text); // Chinese has no spaces: stream by character
+        const n = Math.max(1, Math.ceil(units.length * progress));
+        return units.slice(0, n).join(spaced ? ' ' : '');
+      }
+
+      function updateStreamingText(turn, idx, currentElapsed) {
+        const el = document.getElementById(`turn-orig-${idx}`);
+        const en = document.getElementById(`turn-en-${idx}`);
+        if (!el) return;
+        const len = turn.end - turn.start;
+        const p = (currentElapsed - turn.start) / len;
+        const pEn = (currentElapsed - turn.start - 0.6) / len; // live translation trails the speech a little
+        const done = p >= 1;
+        el.className = `script-text text-body-lg ${done ? 'text-on-surface' : 'text-on-surface-variant'}${turn.rtl ? ' text-right' : ''}`;
+        el.textContent = streamPart(turn.original, p);
+        if (en) {
+          const same = turn.english === turn.original; // English turns don't need a translation line
+          en.hidden = same;
+          if (!same) en.textContent = (pEn > 0 ? 'EN · ' : '') + streamPart(turn.english, Math.min(1, pEn + (done ? 1 : 0) * 0));
+          if (!same && currentElapsed >= turn.end + 0.6) en.textContent = 'EN · ' + turn.english;
+        }
+      }
+
+      // timeline blocks: invisible until that turn starts, then grow as it is spoken (no spoilers)
+      function updateBlocks(currentElapsed) {
+        const scenario = SCENARIOS[currentScenarioKey];
+        scenario.turns.forEach((turn, idx) => {
+          const full = ((turn.end - turn.start) / scenario.duration) * 100;
+          const p = Math.max(0, Math.min(1, (currentElapsed - turn.start) / (turn.end - turn.start)));
+          document.querySelectorAll(`[data-turn-idx="${idx}"]`).forEach((blk) => {
+            blk.style.opacity = p > 0 ? '1' : '0';
+            blk.style.width = `${full * p}%`;
+          });
+        });
+      }
+
+      function showBookingCard(scenario) {
+        if (bookingShown) return;
+        bookingShown = true;
+        const b = scenario.booking;
+        bookingDetails.innerHTML = `
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-mono text-mono-sm text-on-surface-variant">Caller</span>
+            <span class="font-headline text-label-lg text-on-surface">${b.name}</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-mono text-mono-sm text-on-surface-variant">Service</span>
+            <span class="font-headline text-label-lg text-on-surface">${b.service}</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-mono text-mono-sm text-on-surface-variant">Time</span>
+            <span class="font-headline text-label-lg text-on-surface">${b.time}</span>${b.changed ? `<span class="font-mono text-mono-sm text-secondary">↻ ${b.changed}</span>` : ''}
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-mono text-mono-sm text-on-surface-variant">Language</span>
+            <span class="font-headline text-label-lg text-primary">${b.language}</span>
+          </div>
+        `;
+        smsPreviewText.textContent = SMS_PREVIEWS[currentScenarioKey];
+        smsPreviewBox.hidden = true;
+        bookingCard.hidden = false;
+      }
+
+      btnSmsPreview.addEventListener('click', () => {
+        smsPreviewBox.hidden = !smsPreviewBox.hidden;
+      });
+
+      function setOrbState(mode) {
+        pillOrb.className = 'w-10 h-10 rounded-full orb-sphere flex items-center justify-center shrink-0';
+        if (mode === 'speaking') {
+          pillOrb.classList.add('orb-speaking');
+          statusLine.textContent = 'Daijobu is speaking';
+        } else if (mode === 'listening') {
+          pillOrb.classList.add('orb-listening');
+          statusLine.textContent = 'Daijobu is listening';
+        } else if (mode === 'thinking') {
+          pillOrb.classList.add('orb-thinking');
+          statusLine.textContent = 'Daijobu is thinking';
+        } else {
+          statusLine.textContent = callState === 'ended' ? 'Call ended' : 'Daijobu is ready';
+        }
+      }
+
+      function updateSlotCheck(currentElapsed, scenario) {
+        if (currentElapsed >= 12 && currentElapsed < scenario.bookingTime) {
+          slotCheckPill.hidden = false;
+          const rc = scenario.recheck;
+          if (rc && currentElapsed >= rc.at) {
+            slotCheckText.textContent = currentElapsed < rc.at + 1.5
+              ? 'Caller changed time · re-checking doctor availability…'
+              : `Doctor available · ${rc.time} ✓`;
+          } else {
+            slotCheckText.textContent = currentElapsed < 14.5
+              ? 'Checking clinic calendar & doctor availability…'
+              : `Slot available · ${scenario.firstSlot || scenario.booking.time}`;
+          }
+        } else {
+          slotCheckPill.hidden = true;
+        }
+      }
+
+      function seekToTime(targetSec) {
+        if (callState === 'idle') return;
+        const scenario = SCENARIOS[currentScenarioKey];
+        elapsed = Math.max(0, Math.min(scenario.duration, targetSec));
+
+        transcriptFeed.innerHTML = '';
+        renderedTurnIndices.clear();
+        bookingShown = false;
+        bookingCard.hidden = true;
+        resetChips();
+        highlightChip(scenario.initialLang);
+
+        let activeTurn = null;
+        scenario.turns.forEach((turn, idx) => {
+          const blocks = document.querySelectorAll(`[data-turn-idx="${idx}"]`);
+          if (elapsed >= turn.start) {
+            renderedTurnIndices.add(idx);
+            appendTranscriptRow(turn, idx);
+            updateStreamingText(turn, idx, elapsed);
+            highlightChip(turn.langId);
+            speakingPill.textContent = turn.langName;
+          } else {
+          }
+          if (elapsed >= turn.start && elapsed <= turn.end) {
+            activeTurn = turn;
+          }
+        });
+
+        updateSlotCheck(elapsed, scenario);
+        updateBlocks(elapsed);
+        timerLine.textContent = `${formatTime(elapsed)} / ${formatTime(scenario.duration)}`;
+        playhead.style.left = `${(elapsed / scenario.duration) * 100}%`;
+        if (elapsed >= scenario.bookingTime) {
+          showBookingCard(scenario);
+        }
+        if (callState === 'live') {
+          setOrbState(activeTurn ? (activeTurn.speaker === 'ai' ? 'speaking' : 'listening') : 'thinking');
+        }
+      }
+
+      function startCall() {
+        const scenario = SCENARIOS[currentScenarioKey];
+        callState = 'live';
+        elapsed = 0;
+        renderedTurnIndices.clear();
+        bookingShown = false;
+
+        pillLabel.textContent = 'End call';
+        speakingPill.hidden = false;
+        speakingPill.textContent = LANGUAGES.find(l => l.id === scenario.initialLang).name;
+        callSummaryBanner.hidden = true;
+        bookingCard.hidden = true;
+        slotCheckPill.hidden = true;
+        transcriptIdleHint.hidden = true;
+        transcriptFeed.innerHTML = '';
+
+        resetChips();
+        highlightChip(scenario.initialLang);
+        buildTimelineBlocks(scenario);
+        setOrbState('thinking');
+        timerLine.textContent = `0:00 / ${formatTime(scenario.duration)}`;
+        playhead.style.left = '0%';
+
+        if (timerInterval) clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
+          elapsed += 0.05 * playbackSpeed;
+          if (elapsed >= scenario.duration) {
+            elapsed = scenario.duration;
+            endCall(true);
+            return;
+          }
+
+          timerLine.textContent = `${formatTime(elapsed)} / ${formatTime(scenario.duration)}`;
+          playhead.style.left = `${(elapsed / scenario.duration) * 100}%`;
+
+          let activeTurn = null;
+          scenario.turns.forEach((turn, idx) => {
+            if (elapsed >= turn.start && !renderedTurnIndices.has(idx)) {
+              renderedTurnIndices.add(idx);
+              appendTranscriptRow(turn, idx);
+              highlightChip(turn.langId);
+              speakingPill.textContent = turn.langName;
+                          }
+            if (renderedTurnIndices.has(idx)) {
+              updateStreamingText(turn, idx, elapsed);
+            }
+            if (elapsed >= turn.start && elapsed <= turn.end) {
+              activeTurn = turn;
+            }
+          });
+
+          updateSlotCheck(elapsed, scenario);
+          updateBlocks(elapsed);
+          setOrbState(activeTurn ? (activeTurn.speaker === 'ai' ? 'speaking' : 'listening') : 'thinking');
+
+          if (elapsed >= scenario.bookingTime) {
+            showBookingCard(scenario);
+          }
+        }, 50);
+      }
+
+      function endCall(completed) {
+        if (timerInterval) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+        }
+        const scenario = SCENARIOS[currentScenarioKey];
+        callState = 'ended';
+        setOrbState('idle');
+        pillLabel.textContent = 'Replay';
+        slotCheckPill.hidden = true;
+        if (completed) {
+          scenario.turns.forEach((turn, idx) => updateStreamingText(turn, idx, scenario.duration + 1));
+          updateBlocks(scenario.duration);
+          showBookingCard(scenario);
+          playhead.style.left = '100%';
+          timerLine.textContent = `${formatTime(scenario.duration)} / ${formatTime(scenario.duration)}`;
+        }
+        summaryText.textContent = `Call ended · ${formatTime(elapsed)} · booking saved`;
+        callSummaryBanner.hidden = false;
+      }
+
+      btnCallToggle.addEventListener('click', () => {
+        if (callState === 'live') {
+          endCall(false);
+        } else {
+          startCall();
+        }
+      });
+
+      btnSpeed.addEventListener('click', () => {
+        playbackSpeed = playbackSpeed === 1 ? 1.5 : 1;
+        btnSpeed.textContent = `${playbackSpeed}x`;
+      });
+
+      document.querySelectorAll('.scenario-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          currentScenarioKey = btn.dataset.scenario;
+          document.querySelectorAll('.scenario-btn').forEach((b) => {
+            b.className = 'scenario-btn px-gutter-md py-gutter-xs rounded-full font-label text-label-sm transition-colors duration-state-change text-on-surface-variant hover:text-on-surface';
+          });
+          btn.className = 'scenario-btn px-gutter-md py-gutter-xs rounded-full font-label text-label-sm transition-colors duration-state-change bg-primary-container text-on-primary-container';
+          buildTimelineBlocks(SCENARIOS[currentScenarioKey]);
+          if (callState !== 'idle') {
+            startCall();
+          }
+        });
+      });
+
+      // Timeline click-to-scrub & hover timecode tooltip
+      dawTrack.addEventListener('click', (e) => {
+        if (callState === 'idle') return;
+        const rect = document.getElementById('playhead-area').getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        seekToTime(ratio * SCENARIOS[currentScenarioKey].duration);
+      });
+
+      dawTrack.addEventListener('mousemove', (e) => {
+        const rect = document.getElementById('playhead-area').getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        timelineHoverTip.hidden = false;
+        timelineHoverTip.style.left = `${e.clientX - dawTrack.getBoundingClientRect().left}px`;
+        timelineHoverTip.textContent = formatTime(ratio * SCENARIOS[currentScenarioKey].duration);
+      });
+
+      dawTrack.addEventListener('mouseleave', () => {
+        timelineHoverTip.hidden = true;
+      });
+
+      renderChips();
+      buildTimelineBlocks(SCENARIOS[currentScenarioKey]);
+    })();
+  </script>
+
+
+</body></html>
