@@ -56,7 +56,7 @@ Tick `[x]` when a feature is built **and** tested.
 - [x] Go **global**, not India-only (India stays one market among many)
 - [x] Final name: **Daijobu** ("no problem, in any language")
 - [x] Rename code, call page, README and greeting to Daijobu
-- [ ] Rename GitHub repo to `daijobu` + update links
+- [x] Rename GitHub repo to `daijobu` + update links
 - [ ] Check & grab domain (daijobu.ai / getdaijobu.com) and social handles
 - [ ] Brand story (3-word call arc): 📞 **Moshi moshi** (hello) → 🤝 **Daijobu** (no problem) → 🙏 **Arigato** (thank you)
 - [ ] Website hero line: *"Moshi moshi → Daijobu → Arigato. Every call, handled. In 30 languages."*
