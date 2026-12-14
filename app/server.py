@@ -12,7 +12,7 @@ from .prompt import LANGS
 load_dotenv()
 app = FastAPI(title="Sahayak")
 book = AppointmentBook(os.getenv("DB_PATH", "bookings.db"))
-GREETING = "Namaste! Sahayak clinic mein aapka swagat hai. You can speak in Hindi, Marathi, English or your own language. How can I help?"
+GREETING = "Namaste! Sahayak clinic mein aapka swagat hai. You can speak in any major language: Hindi, Marathi, English, Chinese, Spanish, Arabic and more. How can I help?"
 
 
 @app.api_route("/twiml", methods=["GET", "POST"])
