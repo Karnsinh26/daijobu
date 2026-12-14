@@ -39,7 +39,9 @@ Tick `[x]` when a feature is built **and** tested.
 - [x] Test scenarios runner (`python evals/run_evals.py`) — 10 scripted callers
 - [x] 8 multilingual test scripts run (ES, ZH, AR, FR, JA, DE, mixed, PT) — bugs found & fixed: wrong time booked, booking/cancel without confirmation, placeholder name
 - [x] Booking and cancelling are code-enforced: read back → caller's yes in a later message
-- [ ] Re-run full evals (`python evals/run_evals.py`) until 10/10
+- [x] 53-scenario eval suite: 20 languages, 12 categories, auto-checks + results.md report
+- [x] Ran all 53 → **53/53 (100%)** on 14 Dec (fixes along the way: English leaking into replies, 'Namaste' to non-Hindi callers, 03:00 → 3:00, network-drop retries, privacy rule, Japanese fallback wording, dental-only services)
+- [ ] Publish the score table in README + demo video ("tested on 53 calls in 20 languages")
 - [ ] Owner's Google Calendar / Outlook sync (busy = no booking; bookings appear in owner's calendar)
 - [ ] Owner working rules (lunch break, max bookings per day, no Friday evenings…)
 - [ ] Show callbacks list on owner dashboard

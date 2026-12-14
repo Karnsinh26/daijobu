@@ -11,12 +11,12 @@ def test_booking_needs_readback_and_later_yes(tmp_path):
     run = lambda: asyncio.run(a._run_tool("book_appointment", dict(args)))
     a.turn = 1
     r = run()
-    assert r["status"] == "needs_caller_confirmation" and "04:00 PM" in r["read_back"]   # no skipping the read-back
+    assert r["status"] == "needs_caller_confirmation" and "4:00 PM" in r["read_back"]   # no skipping the read-back
     r = run()
     assert r["booked"] is False                       # same turn: the caller hasn't answered yet
     a.turn = 2
     r = run()
-    assert r["booked"] is True and "04:00 PM" in r["when"]   # exact time, not 4:30
+    assert r["booked"] is True and "4:00 PM" in r["when"]   # exact time, not 4:30
 
 
 def test_unavailable_time_is_never_swapped(tmp_path):

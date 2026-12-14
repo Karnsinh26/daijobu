@@ -76,7 +76,7 @@ class Agent:
                             "instruction": "Tell the caller this exact time is not free and offer these times. Never book a different time without asking."}
                 if not a.get("caller_confirmed") or self.pending is None or self.pending[0] != key or self.pending[1] >= self.turn:
                     self.pending = (key, self.turn)
-                    when = f"{d.strftime('%A %d %B')} at {t.strftime('%I:%M %p')}"
+                    when = f"{d.strftime('%A %d %B')} at {t.strftime('%-I:%M %p')}"
                     return {"booked": False, "status": "needs_caller_confirmation",
                             "read_back": f"{a['name']}, {a['service']}, {when}",
                             "instruction": "Read these exact details back to the caller in their language and ask them to confirm. Do not say it is booked yet."}
@@ -106,7 +106,7 @@ class Agent:
                 self.book.add_callback(self.caller, a.get("name", ""), a["reason"], bool(a.get("urgent")), self.lang)
                 if self.on_callback:
                     await self.on_callback(a)
-                return {"ok": True, "say": FALLBACK_LINE}
+                return {"ok": True, "instruction": "In ONE short reply, ONLY in the caller's language (no English unless they speak English), tell them: you'll ask the owner and get back to them; nice to meet them; have a good day; bye. Then call end_call."}
             if name == "end_call":
                 self.ended = True
                 return {"ok": True}
@@ -120,7 +120,8 @@ class Agent:
             try:
                 return await self.client.aio.models.generate_content(model=MODEL, contents=self.history, config=self.config)
             except Exception as e:
-                if not any(c in str(e) for c in ("429", "503", "500", "UNAVAILABLE")) or attempt == 4:
+                transient = ("429", "503", "500", "UNAVAILABLE", "disconnected", "timed out", "Timeout", "Connection")
+                if not (any(c in str(e) for c in transient) or isinstance(e, (ConnectionError, TimeoutError))) or attempt == 4:
                     raise
                 m = re.search(r"retry in ([\d.]+)s", str(e))
                 wait = float(m.group(1)) + 1 if m else 10 * (attempt + 1)
@@ -130,13 +131,32 @@ class Agent:
     async def reply(self, user_text: str) -> str:
         self.turn += 1
         self.history.append(types.Content(role="user", parts=[types.Part(text=user_text)]))
-        for _ in range(5):  # allow a few tool rounds
-            resp = await self._generate()
-            content = resp.candidates[0].content
+        spoken = []      # text said earlier in this turn (e.g. before end_call)
+        nudged = False
+        for _ in range(6):  # allow a few tool rounds
+            content = None
+            for _try in range(3):  # Gemini occasionally returns an empty reply — retry
+                resp = await self._generate()
+                cand = (resp.candidates or [None])[0]
+                content = cand.content if cand else None
+                if content and content.parts:
+                    break
+            if not (content and content.parts):
+                if spoken:
+                    return spoken[-1] if spoken else ""
+                if not nudged:  # model went silent (often after end_call) — ask it to speak
+                    nudged = True
+                    self.history.append(types.Content(role="user", parts=[types.Part(text=
+                        "(system: say your final reply to the caller now, in the caller's language.)")]))
+                    continue
+                return FALLBACK_LINE
             self.history.append(content)
+            t = "".join(p.text or "" for p in content.parts if not p.function_call).strip()
+            if t:
+                spoken.append(t)
             calls = [p.function_call for p in content.parts if p.function_call]
             if not calls:
-                return "".join(p.text or "" for p in content.parts).strip()
+                return spoken[-1] if spoken else ""
             parts = []
             for c in calls:
                 result = await self._run_tool(c.name, dict(c.args or {}))

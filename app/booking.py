@@ -9,7 +9,7 @@ from .business import TZ, COUNTRY, SUBDIV
 import holidays as _holidays
 OPEN, CLOSE, SLOT_MINUTES = time(10, 0), time(19, 0), 30
 CLOSED_DAYS = {6}  # Sunday
-SERVICES = ["General consultation", "Dental check-up", "Skin consultation", "Follow-up visit"]
+SERVICES = ["Dental check-up", "Teeth cleaning", "Tooth pain / emergency", "Filling", "Follow-up visit"]  # per business; demo = dental clinic
 
 
 class AppointmentBook:
@@ -76,7 +76,7 @@ class AppointmentBook:
         self.db.execute("INSERT INTO appts(name, phone, service, start, lang, status, urgent) VALUES(?,?,?,?,?, 'booked', ?)",
                         (name, phone, service, start.isoformat(), lang, int(urgent)))
         self.db.commit()
-        return {"name": name, "service": service, "when": start.strftime("%A %d %B, %I:%M %p")}
+        return {"name": name, "service": service, "when": start.strftime("%A %d %B, %-I:%M %p")}
 
     def cancel(self, phone: str, name: str, day: date, at: time) -> bool:
         """Customer cancels their own booking. Matches on phone or name + exact time."""
@@ -89,7 +89,7 @@ class AppointmentBook:
     def find_bookings(self, phone: str, name: str = "") -> list[dict]:
         rows = self.db.execute("SELECT name, service, start FROM appts WHERE status='booked' AND (phone=? OR lower(name)=lower(?)) ORDER BY start",
                                (phone, name)).fetchall()
-        return [{"name": n, "service": s, "when": datetime.fromisoformat(t).strftime("%A %d %B, %I:%M %p"),
+        return [{"name": n, "service": s, "when": datetime.fromisoformat(t).strftime("%A %d %B, %-I:%M %p"),
                  "day": t[:10], "time": t[11:16]} for n, s, t in rows]
 
     def add_callback(self, phone, name, reason, urgent=False, lang="en-IN"):
