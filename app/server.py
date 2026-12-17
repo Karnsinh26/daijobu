@@ -1,7 +1,7 @@
 """Twilio Conversation Relay server. Twilio does speech-to-text and text-to-speech;
 we exchange text over a WebSocket and switch languages mid-call."""
 from __future__ import annotations
-import json, os
+import asyncio, json, os
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from dotenv import load_dotenv
@@ -39,6 +39,30 @@ async def ws(socket: WebSocket):
     async def switch(code):
         await socket.send_text(json.dumps({"type": "language", "ttsLanguage": code, "transcriptionLanguage": code}))
 
+    task = None        # the reply being prepared right now
+    snap = None        # agent state from before that reply (to roll back if dropped)
+    heard_text = ""    # what the caller said for that reply
+
+    async def answer(text: str):
+        out = await agent.reply(text)
+        await socket.send_text(json.dumps({"type": "text", "token": out, "last": True}))
+        if agent.ended:
+            await socket.send_text(json.dumps({"type": "end"}))
+
+    async def start(text: str):
+        nonlocal task, snap, heard_text
+        if task and not task.done():
+            if agent.acting:          # already booked/cancelled: let it finish, then answer
+                await task
+            else:                     # still just thinking: drop it and answer both parts together
+                task.cancel()
+                try: await task
+                except asyncio.CancelledError: pass
+                agent.restore(snap)
+                text = f"{heard_text} {text}"
+        snap, heard_text = agent.snapshot(), text
+        task = asyncio.create_task(answer(text))
+
     while True:
         try:
             msg = json.loads(await socket.receive_text())
@@ -47,11 +71,12 @@ async def ws(socket: WebSocket):
         if msg["type"] == "setup":
             agent = Agent(book, caller=msg.get("from", "unknown"), on_language=switch)
         elif msg["type"] == "prompt" and agent:
-            text = await agent.reply(msg["voicePrompt"])
-            await socket.send_text(json.dumps({"type": "text", "token": text, "last": True}))
-            if agent.ended:
-                await socket.send_text(json.dumps({"type": "end"}))
-        # "interrupt" messages: Twilio already stopped speaking; nothing else needed for v1.
+            await start(msg["voicePrompt"])
+        elif msg["type"] == "interrupt" and agent:
+            # Twilio already stopped the voice; remember only what the caller heard.
+            agent.heard(msg.get("utteranceUntilInterrupt", ""))
+    if task and not task.done():
+        task.cancel()
 
 
 @app.get("/", response_class=HTMLResponse)

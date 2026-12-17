@@ -7,3 +7,4 @@ _broken_clone_to_delete/
 _to_delete*
 _broken*
 .DS_Store
+*.db-journal

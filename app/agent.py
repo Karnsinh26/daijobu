@@ -50,6 +50,7 @@ class Agent:
         self.pending = None   # booking details waiting for the caller's yes
         self.turn = 0
         self.history: list[types.Content] = []
+        self.acting = False   # True once a reply has changed something real (booked, cancelled…)
         self.config = types.GenerateContentConfig(system_instruction=system_prompt(), tools=[TOOLS],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
 
@@ -109,7 +110,7 @@ class Agent:
                 return {"ok": True, "instruction": "In ONE short reply, ONLY in the caller's language (no English unless they speak English), tell them: you'll ask the owner and get back to them; nice to meet them; have a good day; bye. Then call end_call."}
             if name == "end_call":
                 self.ended = True
-                return {"ok": True}
+                return {"ok": True, "note": "Call is over. Say nothing more; never describe the hang-up."}
         except (ValueError, KeyError) as e:
             return {"error": str(e)}
         return {"error": "unknown tool"}
@@ -128,7 +129,49 @@ class Agent:
                 print(f"   ⏳ Gemini busy — retrying in {wait:.0f}s…")
                 await asyncio.sleep(wait)
 
+    # ---- barge-in support -------------------------------------------------
+    SIDE_EFFECTS = {"book_appointment", "cancel_booking", "request_owner_callback", "end_call"}
+
+    def snapshot(self):
+        """State to roll back to if this reply is cancelled before it does anything real."""
+        return (len(self.history), self.turn, self.pending, list(self.tool_log))
+
+    def restore(self, snap):
+        n, self.turn, self.pending, self.tool_log = snap
+        del self.history[n:]
+
+    def heard(self, utterance: str):
+        """Caller talked over us: keep only what they actually heard in memory, so the
+        agent never assumes the caller got information that was cut off."""
+        for c in reversed(self.history):
+            if c.role == "model" and any(p.text for p in c.parts or []):
+                kept = [p for p in c.parts if p.function_call]
+                note = (utterance or "").strip()
+                kept.append(types.Part(text=(note + " " if note else "") + "[caller interrupted here; they did not hear the rest]"))
+                c.parts = kept
+                return
+
+    @staticmethod
+    def _merge(spoken):
+        """Join what was said this turn, dropping parts already said (e.g. a repeated 'Bye!')."""
+        out = ""
+        for t in spoken:
+            if t and t.casefold() not in out.casefold():
+                out = f"{out} {t}".strip()
+        return out
+
     async def reply(self, user_text: str) -> str:
+        self.acting = False
+        out = await self._reply(user_text)
+        if not self.lang.startswith("en"):  # non-English caller: 24h clock, never "AM/PM"
+            def _24(m):
+                h, mi, ap = int(m.group(1)), m.group(2), m.group(3).upper()
+                h = (h % 12) + (12 if ap == "PM" else 0)
+                return f"{h}:{mi}"
+            out = re.sub(r"\b(\d{1,2}):(\d{2})\s?([AaPp][Mm])\b", _24, out)
+        return out
+
+    async def _reply(self, user_text: str) -> str:
         self.turn += 1
         self.history.append(types.Content(role="user", parts=[types.Part(text=user_text)]))
         spoken = []      # text said earlier in this turn (e.g. before end_call)
@@ -143,7 +186,7 @@ class Agent:
                     break
             if not (content and content.parts):
                 if spoken:
-                    return spoken[-1] if spoken else ""
+                    return self._merge(spoken)
                 if not nudged:  # model went silent (often after end_call) — ask it to speak
                     nudged = True
                     self.history.append(types.Content(role="user", parts=[types.Part(text=
@@ -152,14 +195,18 @@ class Agent:
                 return FALLBACK_LINE
             self.history.append(content)
             t = "".join(p.text or "" for p in content.parts if not p.function_call).strip()
-            if t:
+            if t and not (self.ended and spoken):   # nothing after hang-up ("The call has ended.")
                 spoken.append(t)
             calls = [p.function_call for p in content.parts if p.function_call]
             if not calls:
-                return spoken[-1] if spoken else ""
+                return self._merge(spoken)
             parts = []
             for c in calls:
+                if c.name in self.SIDE_EFFECTS:
+                    self.acting = True
                 result = await self._run_tool(c.name, dict(c.args or {}))
                 parts.append(types.Part.from_function_response(name=c.name, response=result))
             self.history.append(types.Content(role="user", parts=parts))
+            if self.ended and spoken:   # goodbye already said and call hung up: done, no extra Gemini call
+                return self._merge(spoken)
         return "Sorry, one moment please."

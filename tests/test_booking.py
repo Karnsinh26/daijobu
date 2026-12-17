@@ -50,4 +50,5 @@ def test_customer_cancel_and_callback(tmp_path):
 def test_other_country_holidays():
     import holidays
     cn = holidays.country_holidays("CN", years=2027)
-    assert any("Spring Festival" in n or "Chinese New Year" in n for n in cn.values())
+    from datetime import date
+    assert date(2027, 2, 6) in cn   # Chinese New Year 2027 (holiday names differ between library versions)
