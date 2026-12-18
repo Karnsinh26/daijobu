@@ -50,6 +50,8 @@ class Agent:
         self.pending = None   # booking details waiting for the caller's yes
         self.turn = 0
         self.history: list[types.Content] = []
+        self.last_user = ""
+        self.said: list = []   # (turn, text) the caller actually heard, for read-back checks
         self.acting = False   # True once a reply has changed something real (booked, cancelled…)
         self.config = types.GenerateContentConfig(system_instruction=system_prompt(), tools=[TOOLS],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
@@ -75,7 +77,10 @@ class Agent:
                     return {"booked": False, "reason": self.book.why_unavailable(d, t) or "That exact time is not free.",
                             "free_slots_that_day": [x.strftime("%H:%M") for x in self.book.slots_for(d)],
                             "instruction": "Tell the caller this exact time is not free and offer these times. Never book a different time without asking."}
-                if not a.get("caller_confirmed") or self.pending is None or self.pending[0] != key or self.pending[1] >= self.turn:
+                gate_ok = self.pending is not None and self.pending[0] == key and self.pending[1] < self.turn
+                if not gate_ok and a.get("caller_confirmed") and (self._read_back_earlier(t) or self._caller_restated(t, a["name"])):
+                    gate_ok = True   # we already read this exact time back to the caller in an earlier turn
+                if not a.get("caller_confirmed") or not gate_ok:
                     self.pending = (key, self.turn)
                     when = f"{d.strftime('%A %d %B')} at {t.strftime('%-I:%M %p')}"
                     return {"booked": False, "status": "needs_caller_confirmation",
@@ -132,6 +137,27 @@ class Agent:
     # ---- barge-in support -------------------------------------------------
     SIDE_EFFECTS = {"book_appointment", "cancel_booking", "request_owner_callback", "end_call"}
 
+    @staticmethod
+    def _time_pats(t):
+        h24, h12, m = t.hour, (t.hour % 12) or 12, t.strftime("%M")
+        pats = {f"{h}:{m}" for h in (h24, h12, f"{h24:02d}")} | {f"{h}h{m}" for h in (h24, h12)} | \
+               {f"{h} h {m}" for h in (h24, h12)} | {f"{h}.{m}" for h in (h24, h12)} | {f"{h24}時{m}分", f"{h24}点{m}"}
+        if m == "30":
+            pats |= {f"{h24}時半", f"{h24}点半"}
+        return pats
+
+    def _read_back_earlier(self, t) -> bool:
+        pats = self._time_pats(t)
+        return any(turn < self.turn and any(p in text for p in pats) for turn, text in self.said)
+
+    def _caller_restated(self, t, name) -> bool:
+        """The caller themselves said the name and exact time while saying yes, e.g.
+        "So it's María López, tomorrow at 11:30. Yes, please confirm." """
+        import unicodedata
+        norm = lambda x: unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode().casefold()
+        said, first = norm(self.last_user), norm(name.split()[0]) if name.strip() else ""
+        return bool(first) and first in said and any(p in self.last_user for p in self._time_pats(t))
+
     def snapshot(self):
         """State to roll back to if this reply is cancelled before it does anything real."""
         return (len(self.history), self.turn, self.pending, list(self.tool_log))
@@ -163,6 +189,7 @@ class Agent:
     async def reply(self, user_text: str) -> str:
         self.acting = False
         out = await self._reply(user_text)
+        self.said.append((self.turn, out))
         if not self.lang.startswith("en"):  # non-English caller: 24h clock, never "AM/PM"
             def _24(m):
                 h, mi, ap = int(m.group(1)), m.group(2), m.group(3).upper()
@@ -173,6 +200,7 @@ class Agent:
 
     async def _reply(self, user_text: str) -> str:
         self.turn += 1
+        self.last_user = user_text
         self.history.append(types.Content(role="user", parts=[types.Part(text=user_text)]))
         spoken = []      # text said earlier in this turn (e.g. before end_call)
         nudged = False

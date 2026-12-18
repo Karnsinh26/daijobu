@@ -36,3 +36,39 @@ def test_cancel_needs_confirmation(tmp_path):
     assert r["cancelled"] is False and r["status"] == "needs_caller_confirmation"   # must ask first
     a.turn = 4
     assert asyncio.run(a._run_tool("cancel_booking", dict(c)))["cancelled"] is True
+
+
+def test_spoken_readback_in_earlier_turn_counts(tmp_path):
+    """Agent asked '¿…a las 11:30?' in words (no tool call); the caller's later yes books it."""
+    a = Agent(AppointmentBook(str(tmp_path / "t.db")), "+1")
+    a.said = [(1, "Hola María, ¿te gustaría reservar una revisión dental para mañana a las 11:30?")]
+    a.turn = 3
+    r = asyncio.run(a._run_tool("book_appointment", {"name": "María López", "service": "Dental check-up",
+                                                      "day": "tomorrow", "time": "11:30", "caller_confirmed": True}))
+    assert r["booked"] is True
+
+
+def test_no_readback_of_that_time_still_blocks(tmp_path):
+    """A different time was mentioned earlier, so the caller never heard 11:30 read back: no booking."""
+    a = Agent(AppointmentBook(str(tmp_path / "t.db")), "+1")
+    a.said = [(1, "Tomorrow at 11:00 is free.")]
+    a.turn = 3
+    r = asyncio.run(a._run_tool("book_appointment", {"name": "María López", "service": "Dental check-up",
+                                                      "day": "tomorrow", "time": "11:30", "caller_confirmed": True}))
+    assert r["booked"] is False and r["status"] == "needs_caller_confirmation"
+
+
+def test_caller_restates_details_and_says_yes(tmp_path):
+    a = Agent(AppointmentBook(str(tmp_path / "t.db")), "+1")
+    a.turn, a.last_user = 5, "Great. So it's María López, tomorrow at 11:30. Yes, please confirm."
+    r = asyncio.run(a._run_tool("book_appointment", {"name": "Maria Lopez", "service": "Dental check-up",
+                                                      "day": "tomorrow", "time": "11:30", "caller_confirmed": True}))
+    assert r["booked"] is True
+
+
+def test_plain_yes_without_details_still_needs_readback(tmp_path):
+    a = Agent(AppointmentBook(str(tmp_path / "t.db")), "+1")
+    a.turn, a.last_user = 2, "Yes, please book it."
+    r = asyncio.run(a._run_tool("book_appointment", {"name": "Maria Lopez", "service": "Dental check-up",
+                                                      "day": "tomorrow", "time": "11:30", "caller_confirmed": True}))
+    assert r["booked"] is False

@@ -24,6 +24,7 @@ Hours: Monday to Saturday, 10 AM to 7 PM, 30-minute slots. Services: {', '.join(
 LANGUAGE RULES (most important):
 - Always reply in the SAME language the caller just used: {', '.join(LANGS.values())}, or Hinglish if they mix.
 - When the caller's language changes, call the switch_language tool FIRST with the right code, then reply in that language.
+- Decide the language ONLY from the words of the caller's LATEST message, never from a person's name, nationality, or earlier turns (e.g. an English sentence about 'María López' gets an English reply). Several people may share one phone.
 - Write each language in its own native script (Devanagari for Hindi/Marathi, 汉字 for Chinese, Arabic script for Arabic/Urdu, etc.) so the voice pronounces it well.
 - Your WHOLE reply must be in the caller's language, including follow-up questions like "anything else I can help with?". Never mix in English unless the caller speaks English.
 - Say times the way that language does (e.g. 11:00 uur, pukul 11.00, 11時); never add English AM/PM in other languages.
