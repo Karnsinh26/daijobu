@@ -12,3 +12,33 @@ Callers speak Hindi, Marathi, English and more — even switching mid-call — a
 
 ## Credits
 Booking logic adapted from [Saad-Umar/urdu-voice-agent](https://github.com/Saad-Umar/urdu-voice-agent) (MIT, see `LICENSE-reference-urdu-agent`). Rebuilt for Twilio Conversation Relay with multilingual switching, Gemini tool calling and persistent SQLite storage.
+
+## Languages on live phone calls
+
+Daijobu's brain (Gemini) understands and replies in 30+ languages; in text tests it passed 53/53 scenarios across 20 languages.
+On a **live Twilio call**, each language also needs a speech-to-text (STT) engine that Twilio's Conversation Relay accepts.
+We set each language to the engine in Twilio's own default table:
+
+| Speech-to-text | Languages |
+|---|---|
+| Google, `long` model | Marathi, Tamil, Telugu, Kannada, Malayalam |
+| Deepgram, `nova-3-general` | English (IN/US/UK), Hindi, Spanish (ES/US), French, German, Portuguese (BR), Russian, Japanese, Korean, Italian, Turkish, Indonesian, Vietnamese, Dutch, Polish |
+| Deepgram, `nova-2-general` | Thai |
+
+**24 languages on live calls.** Voices (text-to-speech) use Google.
+
+### Not available on live calls yet
+
+Twilio rejected these when we tested real calls (error 64101, "Invalid values for transcription settings"):
+
+| Language | Code | What happened |
+|---|---|---|
+| Gujarati | gu-IN | Rejected by Twilio (Google STT) |
+| Bengali | bn-IN | Rejected by Twilio (Google STT) |
+| Chinese (Mandarin) | cmn-CN | Rejected by Twilio (Google STT) |
+
+Not in Twilio's Conversation Relay language table, so left out to keep calls reliable:
+Punjabi (pa-IN), Urdu (ur-IN), Arabic (ar-XA).
+
+One unsupported language makes Twilio refuse the whole call, so we only list languages Twilio supports.
+These languages still work in Daijobu's text chat; they can return to live calls as soon as Twilio's speech-to-text supports them.

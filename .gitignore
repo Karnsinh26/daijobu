@@ -9,3 +9,4 @@ _broken*
 .DS_Store
 *.db-journal
 .env.backup*
+calls.log

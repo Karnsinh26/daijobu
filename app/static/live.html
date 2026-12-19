@@ -1,0 +1,531 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daijobu · Multilingual AI Receptionist</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#F4F3F8',
+        'on-surface': '#1E1916',
+        'surface-container-low': '#F9F9FC',
+        'surface-container': '#FFFFFF',
+        'surface-container-high': '#ECEBF3',
+        'on-surface-variant': '#5B5A6E',
+        'outline': '#847370',
+        'outline-variant': '#E2E1EC',
+        'primary': '#4338CA',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E7E5FB',
+        'on-primary-container': '#231B7A',
+        'secondary': '#E8890C',
+        'on-secondary': '#FFFFFF',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'card-enter': '280ms',
+        'booking-reveal': '420ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'card-enter': '0ms',
+        'booking-reveal': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'card-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'booking-reveal': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+Devanagari:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;600&amp;family=Noto+Sans+Arabic:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    body {
+      font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans SC', 'Noto Sans Arabic', sans-serif;
+      background-color: #F4F3F8;
+      background-image:
+        radial-gradient(circle at 92% 8%, rgba(99, 102, 241, 0.14) 0%, transparent 38%),
+        radial-gradient(circle at 8% 92%, rgba(245, 158, 11, 0.10) 0%, transparent 36%);
+      color: #1E1916;
+    }
+    .script-text {
+      font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans SC', 'Noto Sans Arabic', sans-serif;
+    }
+    .daw-grid-bg {
+      background-image: linear-gradient(to right, rgba(226, 225, 236, 0.7) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgba(226, 225, 236, 0.4) 1px, transparent 1px);
+      background-size: 32px 24px;
+    }
+    @keyframes rowEnter {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    @keyframes bookingSlide {
+      from {
+        opacity: 0;
+        transform: translateY(14px) scale(0.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    .animate-row-enter {
+      animation: rowEnter 280ms cubic-bezier(0.2, 0, 0, 1) forwards;
+    }
+    .animate-booking-slide {
+      animation: bookingSlide 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .orb-sphere {
+      background: radial-gradient(circle at 35% 32%, #A5B4FC 0%, #4338CA 55%, #1E1B4B 100%);
+      box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(67, 56, 202, 0.35);
+      transition: transform 180ms ease-out, box-shadow 180ms ease-out, filter 180ms ease-out;
+    }
+    .orb-speaking {
+      transform: scale(1.1);
+      box-shadow: inset 0 2px 8px rgba(255, 255, 255, 0.45), 0 0 20px rgba(67, 56, 202, 0.6);
+    }
+    .orb-listening {
+      transform: scale(0.96);
+      filter: saturate(0.85);
+      box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 12px rgba(232, 137, 12, 0.45);
+    }
+    .orb-thinking {
+      transform: scale(1.04);
+      box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.4), 0 0 16px rgba(129, 140, 248, 0.55);
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Minimal Editorial Header -->
+    <header class="w-full max-w-[1240px] mx-auto px-gutter-lg md:px-page-margin pt-gutter-lg pb-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <span class="font-headline text-label-lg text-on-surface" data-design-text-token="label-lg">Sunrise Dental Clinic, Badlapur</span>
+        <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">· Twilio Voice AI</span>
+      </div>
+
+      <div class="flex items-center gap-gutter-md min-w-0">
+        <!-- Live badge -->
+        <span id="live-badge" class="px-gutter-md py-gutter-xs rounded-full font-label text-label-sm bg-primary-container text-on-primary-container">● Live call · real Twilio voice</span>
+
+        <a href="https://github.com/Karnsinh26/daijobu" target="_blank" rel="noopener" class="shrink-0 font-label text-label-lg text-primary hover:underline" data-design-text-token="label-lg">
+          Source on GitHub
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Two-Column Editorial Workspace -->
+    <main class="flex-1 w-full max-w-[1240px] mx-auto px-gutter-lg md:px-page-margin py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
+
+      <!-- LEFT RAIL (4 cols): Brand, Tactile Orb-in-Pill Call Trigger, Status, Timer, 30 Language Chips -->
+      <aside class="lg:col-span-4 flex flex-col gap-gutter-lg lg:sticky lg:top-gutter-lg">
+        <div class="flex flex-col gap-gutter-sm">
+          <h1 class="font-display text-display-lg-mobile md:text-display-lg text-on-surface" data-design-text-token="display-lg">Daijobu</h1>
+          <p class="font-body text-body-md text-on-surface-variant max-w-xs text-pretty" data-design-text-token="body-md">
+            She answers the clinic phone in 21 languages, switches mid-call, and books appointments. Speak to her now.
+          </p>
+        </div>
+
+        <!-- Tactile Orb-in-Pill Button + Status -->
+        <div class="flex flex-col items-start gap-gutter-md">
+          <button id="btn-call-toggle" type="button" class="inline-flex items-center gap-gutter-md pl-gutter-sm pr-gutter-lg py-gutter-sm rounded-full bg-surface-container border border-outline-variant shadow-md hover:shadow-lg transition-transform duration-state-change active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span id="pill-orb" class="w-10 h-10 rounded-full orb-sphere flex items-center justify-center shrink-0">
+              <span class="w-2.5 h-2.5 rounded-full bg-surface-container/60"></span>
+            </span>
+            <span id="pill-label" class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">Start call</span>
+          </button>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-sm">
+              <span id="status-line" class="font-headline text-label-lg text-on-surface" data-design-text-token="label-lg">Daijobu is ready</span>
+              <span id="speaking-pill" hidden class="px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">Hindi</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <span id="timer-line" class="font-mono text-mono-md text-on-surface-variant tabular-nums" data-design-text-token="mono-md">0:00 / 0:31</span>
+              <button id="btn-speed" type="button" class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface hover:border-primary transition-colors duration-state-change">1x</button>
+            </div>
+          </div>
+
+          <p class="font-body text-label-sm text-on-surface-variant max-w-xs" data-design-text-token="label-sm">
+            Allow the microphone, then speak. Try English, then हिन्दी or मराठी mid-call. Use headphones so she doesn’t hear herself. Calls end after 5 minutes.
+          </p>
+        </div>
+
+        <!-- 30 Language Chips -->
+        <div class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">21 languages on live calls</span>
+            <button id="btn-toggle-langs" type="button" class="font-label text-label-sm text-primary hover:underline">Show all 21</button>
+          </div>
+          <div id="lang-chips-grid" class="flex flex-wrap gap-gutter-xs"></div>
+        </div>
+      </aside>
+
+      <!-- RIGHT WORKSPACE (8 cols): Sticky White DAW Timeline Card + Editorial Transcript + Booking Card -->
+      <section class="lg:col-span-8 flex flex-col gap-gutter-lg">
+
+        <!-- Sticky White DAW Timeline Card -->
+        <div class="sticky top-gutter-md z-30 bg-surface-container border border-outline-variant rounded-lg shadow-sm p-gutter-md flex flex-col gap-gutter-sm">
+          <!-- Time Ruler: tick per second, label every 5s, aligned with lanes -->
+          <div class="relative h-6" style="margin-left:5rem;margin-right:0.5rem"><div id="ruler" class="absolute inset-0"></div></div>
+          <!-- Dual DAW Lanes with Subtle Grid & Terracotta Playhead -->
+          <div id="daw-track" title="Click anywhere on the timeline to scrub" class="relative daw-grid-bg rounded-md border border-outline-variant/60 p-gutter-sm flex flex-col gap-gutter-sm cursor-pointer overflow-hidden">
+            <!-- Hover Timecode Tooltip -->
+            <div id="timeline-hover-tip" hidden class="absolute top-1 z-30 px-gutter-xs py-0.5 rounded-sm bg-on-surface text-surface font-mono text-mono-sm tabular-nums pointer-events-none -translate-x-1/2">0:00</div>
+
+            <!-- Terracotta Playhead -->
+            <div id="playhead-area" class="absolute top-0 bottom-0 pointer-events-none z-20" style="left:5rem;right:0.5rem"><div id="playhead" class="absolute top-0 bottom-0 w-0.5 -ml-px bg-secondary" style="left: 0%;box-shadow:0 0 8px rgba(232,137,12,.6)">
+              <div class="w-2.5 h-2.5 rounded-full bg-secondary -ml-1 -mt-0.5"></div>
+            </div></div>
+
+            <!-- Daijobu Lane -->
+            <div class="flex items-center gap-gutter-sm h-8">
+              <span class="w-16 shrink-0 font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Daijobu</span>
+              <div id="lane-ai" class="flex-1 h-6 relative flex items-center"></div>
+            </div>
+
+            <!-- Caller Lane -->
+            <div class="flex items-center gap-gutter-sm h-8">
+              <span class="w-16 shrink-0 font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Caller</span>
+              <div id="lane-caller" class="flex-1 h-6 relative flex items-center"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Call Summary Banner (Shown when call ends) -->
+        <div id="call-summary-banner" hidden class="bg-surface-container border border-outline-variant rounded-md px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md shadow-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[20px] text-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            <span id="summary-text" class="font-headline text-label-lg text-on-surface tabular-nums" data-design-text-token="label-lg">Call ended · 0:31 · booking saved</span>
+          </div>
+          <span class="font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm"><a href="/bookings" target="_blank" class="underline">Owner dashboard: all bookings</a></span>
+        </div>
+
+        <!-- Editorial Hairline-Divided Transcript Feed -->
+        <div id="transcript-feed" class="flex flex-col">
+          <!-- Empty / Idle Prompt State -->
+          <div id="transcript-idle-hint" class="py-gutter-xl border-b border-outline-variant flex flex-col gap-gutter-xs">
+            <span class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">Ready for a live call</span>
+            <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+              Click Start call on the left. Your words and Daijobu’s replies appear here live, with the language of each turn.
+            </p>
+          </div>
+        </div>
+
+        <!-- Inline Slot-Checking Tool Call Pill -->
+        <div id="slot-check-pill" hidden class="inline-flex items-center gap-gutter-sm self-start px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant shadow-sm animate-row-enter">
+          <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">calendar_month</span>
+          <span id="slot-check-text" class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Checking clinic calendar…</span>
+        </div>
+
+        <!-- Animated Booking Confirmation Card -->
+        <article id="booking-card" hidden class="bg-surface-container border border-primary/30 rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md animate-booking-slide">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[22px] text-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">verified</span>
+              <h3 class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">Appointment booked</h3>
+            </div>
+            <button id="btn-sms-preview" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-mono text-mono-sm hover:brightness-95 transition-all" data-design-text-token="mono-sm">
+              <span>Saved</span>
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">expand_more</span>
+            </button>
+          </header>
+          <div id="booking-details" class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md pt-gutter-sm border-t border-outline-variant"></div>
+          <div id="sms-preview-box" hidden class="bg-surface-container-low border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">Saved to the clinic calendar</span>
+            <p id="sms-preview-text" class="script-text font-body text-body-md text-on-surface"></p>
+          </div>
+        </article>
+
+      </section>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2/dist/twilio.min.js"></script>
+  <script>
+  (function () {
+    // Languages Twilio Conversation Relay accepts for speech-to-text on live calls (see README).
+    const LANGUAGES = [
+      ['en','English','English'],['hi','Hindi','हिन्दी'],['mr','Marathi','मराठी'],['es','Spanish','Español'],
+      ['ja','Japanese','日本語'],['fr','French','Français'],['de','German','Deutsch'],['ta','Tamil','தமிழ்'],
+      ['te','Telugu','తెలుగు'],['kn','Kannada','ಕನ್ನಡ'],['ml','Malayalam','മലയാളം'],['pt','Portuguese','Português'],
+      ['ru','Russian','Русский'],['ko','Korean','한국어'],['it','Italian','Italiano'],['tr','Turkish','Türkçe'],
+      ['id','Indonesian','Bahasa'],['vi','Vietnamese','Tiếng Việt'],['th','Thai','ไทย'],['nl','Dutch','Nederlands'],['pl','Polish','Polski']
+    ].map(([id,name,native]) => ({id,name,native}));
+    const nameOf = id => (LANGUAGES.find(l => l.id === id) || {name: id || '?'}).name;
+    const base = code => (code || '').split('-')[0].toLowerCase();
+    const $ = id => document.getElementById(id);
+
+    const btn = $('btn-call-toggle'), orb = $('pill-orb'), label = $('pill-label'), statusLine = $('status-line'),
+          speakingPill = $('speaking-pill'), timerLine = $('timer-line'), chipsGrid = $('lang-chips-grid'),
+          laneAi = $('lane-ai'), laneCaller = $('lane-caller'), feed = $('transcript-feed'), idle = $('transcript-idle-hint'),
+          slotPill = $('slot-check-pill'), slotText = $('slot-check-text'), card = $('booking-card'), details = $('booking-details'),
+          banner = $('call-summary-banner'), summary = $('summary-text'), playhead = $('playhead');
+    $('btn-speed').hidden = true;
+    $('btn-sms-preview').addEventListener('click', () => { $('sms-preview-box').hidden = !$('sms-preview-box').hidden; });
+
+    let device = null, call = null, t0 = 0, tick = null, showAll = false, lang = 'en', turns = [], lastEnd = 0, booked = null;
+    const MAX = 300; // seconds, matches the server's call limit
+
+    function speakSecs(text){
+      const cjk = (text.match(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/g) || []).length;
+      const words = text.replace(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/g, ' ').split(/\s+/).filter(Boolean).length;
+      return Math.max(1.2, words / 2.4 + cjk / 6);   // ~2.4 words a second on the phone
+    }
+    let lastCallerRow = null;
+    function fmt(s){ s = Math.max(0, Math.floor(s)); return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; }
+    function now(){ return t0 ? (Date.now() - t0) / 1000 : 0; }
+
+    function renderChips(){
+      chipsGrid.innerHTML = '';
+      LANGUAGES.forEach((l, i) => {
+        const c = document.createElement('span');
+        c.dataset.langId = l.id;
+        const on = l.id === lang && call;
+        c.className = 'lang-chip inline-flex items-center px-gutter-sm py-gutter-xs rounded-full font-label text-label-sm transition-colors duration-state-change ' +
+          (on ? 'bg-primary text-on-primary border border-primary' : 'bg-surface-container-high border border-outline-variant text-on-surface-variant') +
+          (!showAll && i >= 10 && !on ? ' hidden' : '');
+        c.textContent = l.native;
+        chipsGrid.appendChild(c);
+      });
+      $('btn-toggle-langs').textContent = showAll ? 'Show fewer' : `Show all ${LANGUAGES.length}`;
+    }
+    $('btn-toggle-langs').addEventListener('click', () => { showAll = !showAll; renderChips(); });
+
+    function setLang(code){ const b = base(code); if (!b) return; lang = b; speakingPill.hidden = false; speakingPill.textContent = nameOf(b); renderChips(); }
+
+    function setOrb(mode){
+      orb.className = 'w-10 h-10 rounded-full orb-sphere flex items-center justify-center shrink-0' + (mode ? ' orb-' + mode : '');
+      statusLine.textContent = {speaking:'🔊 Daijobu is speaking', listening:'🎙 Your turn: speak now', thinking:'… Daijobu is thinking'}[mode] ||
+        (call ? 'Connecting…' : 'Daijobu is ready');
+    }
+
+    // ----- timeline (window grows with the call) -----
+    function windowLen(){ return Math.max(60, Math.ceil((now() + 10) / 30) * 30); }
+    function drawRuler(W){
+      const r = $('ruler'); r.innerHTML = '';
+      const step = W > 120 ? 30 : 10;
+      for (let i = 0; i <= W; i += step) {
+        const t = document.createElement('div'); t.className = 'absolute bottom-0'; t.style.left = `${i / W * 100}%`;
+        t.innerHTML = `<div style="width:1px;height:9px;background:#9A99B3"></div><span class="absolute bottom-3 -translate-x-1/2 font-mono text-mono-sm text-on-surface-variant tabular-nums">${fmt(i)}</span>`;
+        r.appendChild(t);
+      }
+    }
+    function drawBlocks(){
+      const W = windowLen(); drawRuler(W); laneAi.innerHTML = ''; laneCaller.innerHTML = '';
+      turns.forEach((t, idx) => {
+        const end = Math.min(t.end, now());
+        if (end <= t.start) return;
+        const ai = t.speaker === 'ai';
+        const b = document.createElement('div');
+        b.className = 'absolute top-0 bottom-0 rounded-sm flex items-center gap-0.5 px-1 overflow-hidden';
+        b.style.left = `${t.start / W * 100}%`; b.style.width = `${(end - t.start) / W * 100}%`;
+        b.style.backgroundColor = ai ? 'rgba(67,56,202,.10)' : 'rgba(232,137,12,.12)';
+        b.style.border = ai ? '1px solid rgba(67,56,202,.5)' : '1px solid rgba(232,137,12,.55)';
+        const bars = Math.max(3, Math.floor((end - t.start) * 3));
+        for (let k = 0; k < bars; k++) { const s = document.createElement('span'); s.className = 'rounded-full shrink-0';
+          s.style.cssText = `width:3px;margin-right:2px;height:${28 + ((k * 37 + idx * 19) % 68)}%;background:${ai ? '#4338CA' : '#E8890C'}`; b.appendChild(s); }
+        (ai ? laneAi : laneCaller).appendChild(b);
+      });
+      playhead.style.left = `${Math.min(100, now() / W * 100)}%`;
+    }
+
+    // ----- transcript -----
+    function addRow(t){
+      idle.hidden = true;
+      const ai = t.speaker === 'ai';
+      const row = document.createElement('article');
+      row.className = 'py-gutter-md border-b border-outline-variant grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-start animate-row-enter px-gutter-xs rounded-sm';
+      const meta = document.createElement('div'); meta.className = 'sm:col-span-3 flex flex-col gap-gutter-xs';
+      meta.innerHTML = `<span class="font-headline text-label-lg ${ai ? 'text-primary' : 'text-on-surface-variant'}">${ai ? 'Daijobu' : 'Caller'}</span>`;
+      const badges = document.createElement('div'); badges.className = 'flex flex-wrap items-center gap-gutter-xs';
+      const lb = document.createElement('span'); lb.className = 'px-gutter-sm py-gutter-xs rounded-full bg-surface-container border border-outline-variant font-label text-label-sm text-on-surface';
+      lb.textContent = nameOf(t.lang); lb.dataset.role = 'lang'; badges.appendChild(lb);
+      if (t.switchedFrom) { const sp = document.createElement('span'); sp.className = 'px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm';
+        sp.textContent = `⇄ from ${nameOf(t.switchedFrom)}`; badges.appendChild(sp); }
+      meta.appendChild(badges);
+      const tm = document.createElement('span'); tm.className = 'font-mono text-mono-sm text-on-surface-variant tabular-nums';
+      tm.textContent = fmt(t.start) + (t.latency != null ? ` · replied in ${t.latency}s` : ''); meta.appendChild(tm);
+      const txt = document.createElement('div'); txt.className = 'sm:col-span-9 flex flex-col gap-gutter-xs';
+      const p = document.createElement('p'); p.className = 'script-text text-body-lg text-on-surface'; p.textContent = t.text;
+      if (/[\u0590-\u08FF]/.test(t.text)) { p.dir = 'rtl'; p.classList.add('text-right'); }
+      txt.appendChild(p);
+      if (t.tools && t.tools.length) { const tl = document.createElement('p'); tl.className = 'font-mono text-mono-sm text-on-surface-variant';
+        tl.textContent = '⚙ ' + t.tools.filter(x => x !== 'switch_language').join(' · '); if (tl.textContent.length > 2) txt.appendChild(tl); }
+      row.append(meta, txt); feed.appendChild(row);
+      setTimeout(() => row.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 30);
+      return row;
+    }
+
+    function showBooking(b){
+      booked = b;
+      const when = new Date(b.start);
+      const time = isNaN(when) ? b.start : when.toLocaleString('en-IN', {weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'});
+      const cell = (k, v, cls) => `<div class="flex flex-col gap-gutter-xs"><span class="font-mono text-mono-sm text-on-surface-variant">${k}</span><span class="font-headline text-label-lg ${cls || 'text-on-surface'}"></span></div>`;
+      details.innerHTML = cell('Caller') + cell('Service') + cell('Time') + cell('Language', '', 'text-primary');
+      const vals = details.querySelectorAll('.font-headline');
+      [b.name, b.service, time, nameOf(base(b.lang))].forEach((v, i) => vals[i].textContent = v);
+      $('sms-preview-text').textContent = `${b.name} · ${b.service} · ${time}. Visible now on the owner dashboard.`;
+      card.hidden = false; slotPill.hidden = true;
+      setTimeout(() => card.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 30);
+    }
+
+    // ----- live events from the server -----
+    function listen(){
+      const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/events');
+      ws.onmessage = (m) => {
+        const e = JSON.parse(m.data);
+        if (!call) return;                       // only show the call this page started
+        const t = now();
+        if (e.type === 'start') {
+          const dur = speakSecs(e.greeting);
+          turns.push({speaker: 'ai', lang: 'en', text: e.greeting, start: 0.5, end: 0.5 + dur});
+          addRow(turns[turns.length - 1]); lastEnd = 0.5 + dur; setLang('en'); setOrb('speaking');
+        } else if (e.type === 'caller') {
+          const dur = speakSecs(e.text);
+          const end = Math.max(lastEnd + 0.3, t - 0.8);           // speech-to-text arrives ~0.8s after they stop
+          const turn = {speaker: 'caller', lang: lang, text: e.text, start: Math.max(lastEnd + 0.2, end - dur), end: end};
+          turns.push(turn); lastCallerRow = addRow(turn); lastCallerRow._turn = turn; lastEnd = end;
+          setOrb('thinking'); slotPill.hidden = false; slotText.textContent = 'Daijobu is thinking…';
+        } else if (e.type === 'switch') {
+          setLang(e.lang);
+        } else if (e.type === 'agent') {
+          const newLang = base(e.lang), from = newLang !== lang ? lang : null;
+          if (lastCallerRow) {
+            lastCallerRow.querySelector('[data-role=lang]').textContent = nameOf(newLang);
+            lastCallerRow._turn.lang = newLang;
+            if (from) { const sp = document.createElement('span');
+              sp.className = 'px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm';
+              sp.textContent = `⇄ switched from ${nameOf(from)}`; lastCallerRow.querySelector('[data-role=lang]').after(sp); }
+            lastCallerRow = null;
+          }
+          setLang(e.lang);
+          const dur = speakSecs(e.text);
+          const turn = {speaker: 'ai', lang: newLang, text: e.text, start: t, end: t + dur, latency: e.latency, tools: e.tools};
+          turns.push(turn); addRow(turn); lastEnd = t + dur; setOrb('speaking');
+          const tools = e.tools || [];
+          if (tools.includes('check_availability')) { slotPill.hidden = false; slotText.textContent = 'Checked the clinic calendar ✓'; }
+          else slotPill.hidden = true;
+          setTimeout(() => { if (call && now() >= lastEnd - 0.2) setOrb('listening'); }, dur * 1000);
+        } else if (e.type === 'booked') {
+          showBooking(e);
+        }
+      };
+      ws.onclose = () => setTimeout(listen, 1500);
+    }
+
+    // ----- Twilio call -----
+    async function getDevice(){
+      if (device) return device;
+      const r = await fetch('/token'); const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Could not get a call token');
+      device = new Twilio.Device(j.token, {codecPreferences: ['opus', 'pcmu'], closeProtection: true});
+      device.on('tokenWillExpire', async () => { const x = await (await fetch('/token')).json(); device.updateToken(x.token); });
+      return device;
+    }
+
+    function reset(){
+      clearInterval(tick); tick = null;
+      const len = now(); t0 = 0; call = null;
+      label.textContent = 'Call again'; setOrb(null); statusLine.textContent = 'Call ended';
+      slotPill.hidden = true; renderChips();
+      summary.textContent = `Call ended · ${fmt(len)} · ` + (booked ? 'booking saved' : 'no booking');
+      banner.hidden = false;
+    }
+
+    btn.addEventListener('click', async () => {
+      if (call) { call.disconnect(); return; }
+      turns = []; lastEnd = 0; booked = null; lang = 'en';
+      feed.querySelectorAll('article').forEach(a => a.remove()); idle.hidden = false;
+      card.hidden = true; banner.hidden = true; laneAi.innerHTML = laneCaller.innerHTML = '';
+      label.textContent = 'Connecting…'; statusLine.textContent = 'Connecting…';
+      try {
+        const d = await getDevice();
+        call = await d.connect();
+        call.on('accept', () => {
+          t0 = Date.now(); label.textContent = 'End call'; setLang('en'); setOrb('speaking');
+          tick = setInterval(() => { timerLine.textContent = `${fmt(now())} / ${fmt(MAX)}`; drawBlocks(); }, 250);
+        });
+        call.on('disconnect', reset); call.on('cancel', reset);
+        call.on('error', e => { statusLine.textContent = 'Error: ' + e.message; reset(); });
+      } catch (e) { statusLine.textContent = 'Error: ' + e.message; label.textContent = 'Start call'; call = null; }
+    });
+
+    renderChips(); drawRuler(60); timerLine.textContent = `0:00 / ${fmt(MAX)}`; listen();
+  })();
+  </script>
+</body></html>

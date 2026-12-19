@@ -6,9 +6,13 @@ from google import genai
 from google.genai import types
 from .booking import SERVICES, AppointmentBook, parse_day, parse_time
 from .prompt import LANGS, system_prompt
-from .business import FALLBACK_LINE
+from .business import FALLBACK_LINE, TZ
+from datetime import datetime
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+# Each Gemini model has its own free daily limit; when one is used up, use the next.
+FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite").split(",") if m.strip()]
+EXHAUSTED: set = set()
 
 TOOLS = types.Tool(function_declarations=[
     types.FunctionDeclaration(name="switch_language",
@@ -40,6 +44,36 @@ TOOLS = types.Tool(function_declarations=[
 ])
 
 
+
+
+_SCRIPTS = [("devanagari", "\u0900", "\u097f"), ("tamil", "\u0b80", "\u0bff"), ("telugu", "\u0c00", "\u0c7f"),
+            ("kannada", "\u0c80", "\u0cff"), ("malayalam", "\u0d00", "\u0d7f"), ("thai", "\u0e00", "\u0e7f"),
+            ("hangul", "\uac00", "\ud7af"), ("kana", "\u3040", "\u30ff"), ("cjk", "\u4e00", "\u9fff"),
+            ("cyrillic", "\u0400", "\u04ff"), ("arabic", "\u0600", "\u06ff")]
+
+
+def script_of(text: str) -> str:
+    """Main writing system of a text ('latin' if none of the others)."""
+    counts = {name: sum(lo <= ch <= hi for ch in text) for name, lo, hi in _SCRIPTS}
+    if counts["kana"]:
+        return "kana"            # Japanese mixes kanji with kana
+    best = max(counts, key=counts.get)
+    letters = sum(ch.isalpha() for ch in text) or 1
+    return best if counts[best] * 2 >= letters * 0.5 and counts[best] else "latin"
+
+
+LANG_SCRIPT = {"hi-IN": "devanagari", "mr-IN": "devanagari", "ta-IN": "tamil", "te-IN": "telugu", "kn-IN": "kannada",
+               "ml-IN": "malayalam", "th-TH": "thai", "ko-KR": "hangul", "ja-JP": "kana", "cmn-CN": "cjk",
+               "ru-RU": "cyrillic", "ar-XA": "arabic", "bn-IN": "bengali", "gu-IN": "gujarati", "pa-IN": "gurmukhi", "ur-IN": "arabic"}
+for _c in LANGS:
+    LANG_SCRIPT.setdefault(_c, "latin")
+
+
+# The caller is finished: thanks / bye / no / that's all, in the call languages.
+BYE_WORDS = re.compile(r"\b(no|nope|nothing|bye|goodbye|thanks?|thank you|that'?s all|done)\b|नहीं|नही|नाही|नको|धन्यवाद|शुक्रिया|थँक|थैंक|अलविदा|बाय|बस|no gracias|gracias|adiós|merci|au revoir|non|danke|tschüss|nein|ありがとう|いいえ|結構|さようなら|obrigad|tchau|não|спасибо|нет|до свидания|grazie|arrivederci|teşekkür|hayır|terima kasih|tidak|cảm ơn|không|tạm biệt|ขอบคุณ|ไม่|bedankt|dank je|nee|dziękuję|nie|நன்றி|இல்லை|ధన్యవాదాలు|లేదు|ಧನ್ಯವಾದ|ಇಲ್ಲ|നന്ദി|ഇല്ല|감사|아니|안녕", re.I)
+
+TODAY_WORDS = re.compile(r"today|tonight|this (?:morning|afternoon|evening)|\baaj\b|आज|hoy|aujourd|heute|今日|今天|오늘|oggi|hoje|сегодня|bugün|hari ini|hôm nay|วันนี้|vandaag|dzi[sś]|இன்று|ఈరోజు|ఈ రోజు|ಇಂದು|ഇന്ന്", re.I)
+
 class Agent:
     def __init__(self, book: AppointmentBook, caller: str = "unknown", on_language=None, on_booked=None, on_callback=None):
         self.client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -53,6 +87,10 @@ class Agent:
         self.last_user = ""
         self.said: list = []   # (turn, text) the caller actually heard, for read-back checks
         self.acting = False   # True once a reply has changed something real (booked, cancelled…)
+        self.live_call = False   # set by the phone server: enables the speech-recognition guards
+        self.langs_used = {"en-IN", "en-US", "en-GB"}
+        self.pending_lang = None
+        self.user_texts: list[str] = []
         self.config = types.GenerateContentConfig(system_instruction=system_prompt(), tools=[TOOLS],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
 
@@ -60,6 +98,22 @@ class Agent:
         self.tool_log.append(name)
         try:
             if name == "switch_language":
+                # Live calls: speech-to-text sometimes turns garbled Hindi into fake Spanish/Vietnamese.
+                # A switch is trusted when the caller's words are in the new language's own script
+                # (e.g. Devanagari for Hindi); a jump into a Latin-script language from a non-Latin
+                # conversation needs the caller to ask for it twice.
+                code = a["code"]
+                if self.live_call and code != self.lang and code not in self.langs_used:
+                    words = len(self.last_user.split())
+                    same_script = script_of(self.last_user) == LANG_SCRIPT.get(code) and words >= 3
+                    latin_hop = LANG_SCRIPT.get(code) == "latin" and LANG_SCRIPT.get(self.lang) != "latin"
+                    asked_before = self.pending_lang and self.pending_lang[0] == code and self.turn - self.pending_lang[1] <= 2
+                    if not ((same_script and not latin_hop) or asked_before):
+                        self.pending_lang = (code, self.turn)
+                        return {"ok": False, "language": LANGS.get(self.lang, self.lang),
+                                "instruction": f"Speech recognition may have misheard. Reply ONLY in {LANGS.get(self.lang, self.lang)}: politely say you didn't catch that and ask them to repeat."}
+                self.pending_lang = None
+                self.langs_used.add(a["code"])
                 self.lang = a["code"]
                 if self.on_language:
                     await self.on_language(self.lang)
@@ -67,6 +121,9 @@ class Agent:
             if name == "check_availability":
                 d = parse_day(a["day"])
                 return {"day": d.isoformat(), "free_slots": [t.strftime("%H:%M") for t in self.book.slots_for(d)]}
+            if name == "book_appointment" and self.live_call and parse_day(a.get("day", "")) == datetime.now(TZ).date() \
+                    and not TODAY_WORDS.search(" ".join(self.user_texts)):
+                return {"booked": False, "instruction": "The caller never said 'today'. Ask which day they want (in their language) before booking."}
             if name == "book_appointment":
                 if a["name"].strip().lower() in ("", "visitor", "caller", "guest", "unknown", "访客", "客人", "customer"):
                     return {"booked": False, "instruction": "Ask the caller for their name first, then read back the details."}
@@ -112,8 +169,12 @@ class Agent:
                 self.book.add_callback(self.caller, a.get("name", ""), a["reason"], bool(a.get("urgent")), self.lang)
                 if self.on_callback:
                     await self.on_callback(a)
+                if self.live_call:   # never hang up on a caller just because one question needs the owner
+                    return {"ok": True, "instruction": "In ONE short reply, ONLY in the caller's language, tell them you'll ask the owner and get back to them, then ask if there is anything else you can help with. Do NOT call end_call and do NOT say goodbye now."}
                 return {"ok": True, "instruction": "In ONE short reply, ONLY in the caller's language (no English unless they speak English), tell them: you'll ask the owner and get back to them; nice to meet them; have a good day; bye. Then call end_call."}
             if name == "end_call":
+                if self.live_call and not BYE_WORDS.search(self.last_user):
+                    return {"ok": False, "instruction": "The caller has not said goodbye or that they are done. Don't hang up: ask if there is anything else you can help with."}
                 self.ended = True
                 return {"ok": True, "note": "Call is over. Say nothing more; never describe the hang-up."}
         except (ValueError, KeyError) as e:
@@ -122,16 +183,26 @@ class Agent:
 
     async def _generate(self):
         """Call Gemini; on free-tier rate limits (429) wait the suggested time and retry."""
+        global MODEL
         for attempt in range(5):
             try:
                 return await self.client.aio.models.generate_content(model=MODEL, contents=self.history, config=self.config)
             except Exception as e:
+                # Free daily limit used up for this model: move to the next free model right away
+                if "per day" in str(e) or "PerDay" in str(e):
+                    nxt = next((m for m in FALLBACK_MODELS if m not in EXHAUSTED and m != MODEL), None)
+                    EXHAUSTED.add(MODEL)
+                    if nxt:
+                        print(f"   ↪ {MODEL} daily free limit reached; switching to {nxt}")
+                        MODEL = nxt
+                        continue
+                    raise
                 transient = ("429", "503", "500", "UNAVAILABLE", "disconnected", "timed out", "Timeout", "Connection")
                 if not (any(c in str(e) for c in transient) or isinstance(e, (ConnectionError, TimeoutError))) or attempt == 4:
                     raise
                 m = re.search(r"retry in ([\d.]+)s", str(e))
                 wait = float(m.group(1)) + 1 if m else 10 * (attempt + 1)
-                print(f"   ⏳ Gemini busy — retrying in {wait:.0f}s…")
+                print(f"   ⏳ Gemini busy ({str(e)[:90]}) — retrying in {wait:.0f}s…")
                 await asyncio.sleep(wait)
 
     # ---- barge-in support -------------------------------------------------
@@ -190,17 +261,42 @@ class Agent:
         self.acting = False
         out = await self._reply(user_text)
         self.said.append((self.turn, out))
+        # Live calls: never let the voice and the words disagree (an English voice reading Hindi).
+        sc = script_of(out)
+        if self.live_call and sc != "latin" and LANG_SCRIPT.get(self.lang) != sc:
+            pend = self.pending_lang[0] if self.pending_lang else None
+            choices = [c for c in LANGS if LANG_SCRIPT.get(c) == sc]
+            pick = pend if pend in choices else next((c for c in choices if c in self.langs_used), choices[0] if choices else None)
+            if pick:
+                self.lang = pick
+                self.langs_used.add(pick)
+                self.pending_lang = None
+                if self.on_language:
+                    await self.on_language(pick)
         if not self.lang.startswith("en"):  # non-English caller: 24h clock, never "AM/PM"
             def _24(m):
                 h, mi, ap = int(m.group(1)), m.group(2), m.group(3).upper()
                 h = (h % 12) + (12 if ap == "PM" else 0)
                 return f"{h}:{mi}"
             out = re.sub(r"\b(\d{1,2}):(\d{2})\s?([AaPp][Mm])\b", _24, out)
+            # "7:00 बजे" is read aloud as "सात बजे बजे": drop ":00" so every voice says the hour once
+            if self.lang.endswith("-IN"):   # Indian callers use the 12-hour clock: "शाम 17 बजे" -> "शाम 5 बजे"
+                d2a = str.maketrans("०१२३४५६७८९", "0123456789")
+                def _12(m):
+                    h = int(m.group(1).translate(d2a))
+                    if not 13 <= h <= 23:
+                        return m.group(1)
+                    t = str(h - 12)
+                    return t.translate(str.maketrans("0123456789", "०१२३४५६७८९")) if m.group(1)[0] in "०१२३४५६७८९" else t
+                out = re.sub(r"(?<![0-9\u0966-\u096F:.])([0-9\u0966-\u096F]{2})(?=(?:[:.][0-9\u0966-\u096F]{2})?\s*(?:बजे|वाजता|वाजे|वाजेपर्यंत|बजकर|पर्यंत|तक|मणि|గంటల|ಗಂಟೆ|മണി|[:.]))", _12, out)
+            if self.lang.endswith("-IN"):   # Indian voices add their own hour word
+                out = re.sub(r"([0-9\u0966-\u096F]{1,2})[:.][0\u0966]{2}(?![0-9])", r"\1", out)
         return out
 
     async def _reply(self, user_text: str) -> str:
         self.turn += 1
         self.last_user = user_text
+        self.user_texts.append(user_text)
         self.history.append(types.Content(role="user", parts=[types.Part(text=user_text)]))
         spoken = []      # text said earlier in this turn (e.g. before end_call)
         nudged = False

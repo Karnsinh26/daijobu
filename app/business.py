@@ -4,7 +4,7 @@ BUSINESS_SUBDIV (optional state/province), BUSINESS_TZ (IANA zone, e.g. Asia/Sha
 import os
 from zoneinfo import ZoneInfo
 
-NAME = os.getenv("BUSINESS_NAME", "Bright Smile Dental")
+NAME = os.getenv("BUSINESS_NAME", "Sunrise Dental Clinic")
 COUNTRY = os.getenv("BUSINESS_COUNTRY", "IN")
 SUBDIV = os.getenv("BUSINESS_SUBDIV") or None
 TZ = ZoneInfo(os.getenv("BUSINESS_TZ", "Asia/Kolkata"))
