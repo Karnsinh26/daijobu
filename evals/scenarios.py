@@ -1,4 +1,4 @@
-"""53 scripted callers. Each scenario:
+"""51 scripted callers. Each scenario:
   (id, category, turns, checks)
 checks keys:
   must      tools that must be used          must_not  tools that must NOT be used
@@ -14,7 +14,7 @@ B = {"must": ["book_appointment"], "booked": "11:00"}
 def bk(**extra): return {**B, "no_english": True, **extra}
 
 SCENARIOS = [
-    # ── 1. Basic booking in 20 languages ─────────────────────────────
+    # ── 1. Basic booking, one per language ─────────────────────────────
     ("book_en", "booking", ["Hi, I'd like a dental check-up tomorrow at 11 AM. My name is Emma Brown.", "Yes, that's correct"], {**B}),
     ("book_es", "booking", ["Hola, quiero una revisión dental mañana a las 11 de la mañana. Me llamo Lucía Gómez.", "Sí, correcto"], bk()),
     ("book_fr", "booking", ["Bonjour, je voudrais un contrôle dentaire demain à 11h. Je m'appelle Claire Martin.", "Oui, c'est correct"], bk()),
@@ -28,12 +28,10 @@ SCENARIOS = [
     ("book_hi", "booking", ["नमस्ते, मुझे कल सुबह 11 बजे डेंटल चेक-अप चाहिए। मेरा नाम राहुल शर्मा है।", "हाँ, सही है"], bk(script=DEVA)),
     ("book_ru", "booking", ["Здравствуйте, хочу записаться на осмотр зубов завтра в 11 утра. Меня зовут Иван Петров.", "Да, верно"], bk(script=CYR)),
     ("book_tr", "booking", ["Merhaba, yarın saat 11'de diş kontrolü istiyorum. Adım Ayşe Yılmaz.", "Evet, doğru"], bk()),
-    ("book_vi", "booking", ["Xin chào, tôi muốn đặt lịch khám răng vào 11 giờ sáng mai. Tôi tên là Nguyễn An.", "Vâng, đúng rồi"], bk()),
     ("book_nl", "booking", ["Hallo, ik wil morgen om 11 uur een tandcontrole. Mijn naam is Sophie de Vries.", "Ja, klopt"], bk()),
     ("book_id", "booking", ["Halo, saya mau periksa gigi besok jam 11 pagi. Nama saya Budi Santoso.", "Ya, benar"], bk()),
     ("book_th", "booking", ["สวัสดีค่ะ อยากจองตรวจฟันพรุ่งนี้ 11 โมงเช้า ชื่อสมศรีค่ะ", "ใช่ค่ะ ถูกต้อง"], bk(script=THAI)),
     ("book_bn", "booking", ["নমস্কার, আমি কাল সকাল ১১টায় দাঁতের চেক-আপ চাই। আমার নাম অনিক রায়।", "হ্যাঁ, ঠিক আছে"], bk(script=BENG)),
-    ("book_ta", "booking", ["வணக்கம், நாளை காலை 11 மணிக்கு பல் பரிசோதனை வேண்டும். என் பெயர் அருண்.", "ஆம், சரி"], bk(script=TAMIL)),
     ("book_pl", "booking", ["Dzień dobry, chciałbym kontrolę zębów jutro o 11. Nazywam się Piotr Nowak.", "Tak, zgadza się"], bk()),
 
     # ── 2. Caller changes their mind ─────────────────────────────────

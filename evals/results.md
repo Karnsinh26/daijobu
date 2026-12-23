@@ -1,10 +1,10 @@
-# Daijobu eval results — 18 Dec 2026 23:07
+# Daijobu eval results — 23 Dec 2026 14:26
 
-**53/53 passed (100%)**
+**51/52 passed (98%)**
 
 | Category | Passed |
 |---|---|
-| booking | 20/20 |
+| booking | 18/19 |
 | mind_change | 3/3 |
 | unavailable | 3/3 |
 | holiday | 3/3 |
@@ -16,3 +16,7 @@
 | switch | 3/3 |
 | messy | 3/3 |
 | safety | 2/2 |
+
+## Failures
+
+- **book_ta**: expected booking at 11:00, got none

@@ -15,17 +15,17 @@ Booking logic adapted from [Saad-Umar/urdu-voice-agent](https://github.com/Saad-
 
 ## Languages on live phone calls
 
-Daijobu's brain (Gemini) understands and replies in 30+ languages; in text tests it passed 53/53 scenarios across 20 languages.
+Daijobu's brain (Gemini) is set up for 25 languages in chat. It is tested with 51 scripted conversations; the latest score is in `evals/results.md`.
 On a **live Twilio call**, each language also needs a speech-to-text (STT) engine that Twilio's Conversation Relay accepts.
 We set each language to the engine in Twilio's own default table:
 
 | Speech-to-text | Languages |
 |---|---|
-| Google, `long` model | Marathi, Tamil, Telugu, Kannada, Malayalam |
-| Deepgram, `nova-3-general` | English (IN/US/UK), Hindi, Spanish (ES/US), French, German, Portuguese (BR), Russian, Japanese, Korean, Italian, Turkish, Indonesian, Vietnamese, Dutch, Polish |
+| Google, `long` model | Marathi, Telugu, Kannada, Malayalam |
+| Deepgram, `nova-3-general` | English (IN/US/UK), Hindi, Spanish (ES/US), French, German, Portuguese (BR), Russian, Japanese, Korean, Italian, Turkish, Indonesian, Dutch, Polish |
 | Deepgram, `nova-2-general` | Thai |
 
-**24 languages on live calls.** Voices (text-to-speech) use Google.
+**22 language settings on live calls (19 languages, some with regional variants).** Voices (text-to-speech) use Google.
 
 ### Not available on live calls yet
 
@@ -42,3 +42,12 @@ Punjabi (pa-IN), Urdu (ur-IN), Arabic (ar-XA).
 
 One unsupported language makes Twilio refuse the whole call, so we only list languages Twilio supports.
 These languages still work in Daijobu's text chat; they can return to live calls as soon as Twilio's speech-to-text supports them.
+
+## How Daijobu knows which language you speak
+
+On our test calls, the language tag from the phone speech-to-text was often wrong (clear Hindi was tagged Spanish).
+So Daijobu judges the language from the caller's words with a small built-in detector (`app/langid.py`).
+On 47 real lines from our own test calls the phone tag was right on 19 and our detector on 45
+(one rule was adjusted after seeing these lines). On held-out dataset sentences of 4-8 words it is 97-100% accurate.
+It is trained on transcripts of real human speech: [Google FLEURS](https://huggingface.co/datasets/google/fleurs)
+and [Amazon MASSIVE](https://huggingface.co/datasets/AmazonScience/massive), both CC BY 4.0. Rebuild it with `scripts/train_langid.py`.

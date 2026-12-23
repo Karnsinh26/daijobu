@@ -1,5 +1,5 @@
 """Run the scripted callers and score Daijobu.
-  python evals/run_evals.py                 all 53 (~25-30 min on the free Gemini tier)
+  python evals/run_evals.py                 all 51 (~25-30 min on the free Gemini tier)
   python evals/run_evals.py booking         one category (booking, fallback, cancel, switch, …)
   python evals/run_evals.py book_ja         one scenario
 Writes evals/results.md with the score per category."""

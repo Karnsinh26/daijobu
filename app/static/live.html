@@ -196,7 +196,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <div class="flex flex-col gap-gutter-sm">
           <h1 class="font-display text-display-lg-mobile md:text-display-lg text-on-surface" data-design-text-token="display-lg">Daijobu</h1>
           <p class="font-body text-body-md text-on-surface-variant max-w-xs text-pretty" data-design-text-token="body-md">
-            She answers the clinic phone in 21 languages, switches mid-call, and books appointments. Speak to her now.
+            She answers the clinic phone in 19 languages, switches mid-call, and books appointments. Speak to her now.
           </p>
         </div>
 
@@ -228,8 +228,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <!-- 30 Language Chips -->
         <div class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
           <div class="flex items-center justify-between gap-gutter-sm">
-            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">21 languages on live calls</span>
-            <button id="btn-toggle-langs" type="button" class="font-label text-label-sm text-primary hover:underline">Show all 21</button>
+            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">19 languages on live calls</span>
+            <button id="btn-toggle-langs" type="button" class="font-label text-label-sm text-primary hover:underline">Show all 20</button>
           </div>
           <div id="lang-chips-grid" class="flex flex-wrap gap-gutter-xs"></div>
         </div>
@@ -321,10 +321,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     // Languages Twilio Conversation Relay accepts for speech-to-text on live calls (see README).
     const LANGUAGES = [
       ['en','English','English'],['hi','Hindi','हिन्दी'],['mr','Marathi','मराठी'],['es','Spanish','Español'],
-      ['ja','Japanese','日本語'],['fr','French','Français'],['de','German','Deutsch'],['ta','Tamil','தமிழ்'],
+      ['ja','Japanese','日本語'],['fr','French','Français'],['de','German','Deutsch'],
       ['te','Telugu','తెలుగు'],['kn','Kannada','ಕನ್ನಡ'],['ml','Malayalam','മലയാളം'],['pt','Portuguese','Português'],
       ['ru','Russian','Русский'],['ko','Korean','한국어'],['it','Italian','Italiano'],['tr','Turkish','Türkçe'],
-      ['id','Indonesian','Bahasa'],['vi','Vietnamese','Tiếng Việt'],['th','Thai','ไทย'],['nl','Dutch','Nederlands'],['pl','Polish','Polski']
+      ['id','Indonesian','Bahasa'],['th','Thai','ไทย'],['nl','Dutch','Nederlands'],['pl','Polish','Polski']
     ].map(([id,name,native]) => ({id,name,native}));
     const nameOf = id => (LANGUAGES.find(l => l.id === id) || {name: id || '?'}).name;
     const base = code => (code || '').split('-')[0].toLowerCase();
@@ -475,8 +475,9 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           }
           setLang(e.lang);
           const dur = speakSecs(e.text);
-          const turn = {speaker: 'ai', lang: newLang, text: e.text, start: t, end: t + dur, latency: e.latency, tools: e.tools};
-          turns.push(turn); addRow(turn); lastEnd = t + dur; setOrb('speaking');
+          const at = lastCallerRow || turns.length && turns[turns.length - 1].speaker === 'caller' ? Math.max(t, lastEnd + 0.2) : t;   // never earlier than the caller's line
+          const turn = {speaker: 'ai', lang: newLang, text: e.text, start: at, end: at + dur, latency: e.latency, tools: e.tools};
+          turns.push(turn); addRow(turn); lastEnd = at + dur; setOrb('speaking');
           const tools = e.tools || [];
           if (tools.includes('check_availability')) { slotPill.hidden = false; slotText.textContent = 'Checked the clinic calendar ✓'; }
           else slotPill.hidden = true;
