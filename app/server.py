@@ -1,23 +1,114 @@
 """Twilio Conversation Relay server. Twilio does speech-to-text and text-to-speech;
 we exchange text over a WebSocket and switch languages mid-call."""
 from __future__ import annotations
-import asyncio, json, os, time
-from fastapi import FastAPI, Request, WebSocket
+import asyncio, json, logging, os, re, secrets, time
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from dotenv import load_dotenv
 from .agent import Agent
 from .booking import AppointmentBook
 from .prompt import CALL_LANGS
-from datetime import datetime
-from pydantic import BaseModel
+from datetime import datetime, timedelta
+from html import escape as html_escape
+from urllib.parse import parse_qsl
 from .booking import TZ
-from .owner import cancellation_notices, delay_notices
+from . import whatsapp
+from .owner import HELP, OwnerDesk, lang_name
 
 BUSINESS = os.getenv('BUSINESS_NAME', 'Sunrise Dental Clinic')
 
 load_dotenv()
 app = FastAPI(title="Daijobu")
 book = AppointmentBook(os.getenv("DB_PATH", "bookings.db"))
+
+_background = set()        # keeps references, so Python doesn't drop a task halfway
+
+
+def background(coro):
+    t = asyncio.get_running_loop().create_task(coro)
+    _background.add(t)
+    t.add_done_callback(_background.discard)
+
+
+CHAT: list[dict] = []           # the owner's conversation, shown on /owner
+OWNER_PAGES: set = set()        # open /owner pages
+TICKETS: dict[str, float] = {}  # given to a page that passed the password; the live connection must show one
+_busy = False
+
+
+def _chat_add(who: str, text: str):
+    CHAT.append({"who": who, "text": text, "at": datetime.now(TZ).strftime("%-I:%M %p")})
+    del CHAT[:-200]
+    owner_refresh()
+
+
+async def _to_owner(text: str):
+    _chat_add("daijobu", text)
+    log(f"TO OWNER: {text[:120]!r}")
+    if whatsapp.ready():                       # optional: the same message on WhatsApp
+        background(whatsapp.send(whatsapp.owner_number(), text))
+
+
+async def _to_customer(booking: dict, text: str) -> str:
+    if whatsapp.ready():
+        return await whatsapp.to_customer(booking, text)
+    return "message ready, not sent because no messaging service is connected yet"
+
+
+desk = OwnerDesk(book, _to_owner, _to_customer)
+
+
+def tell_owner(kind: str, details: dict):
+    """A caller booked, cancelled or needs a callback. Runs beside the call and never slows it down."""
+    background(desk.news(kind, details))
+
+
+def owner_state() -> dict:
+    now = datetime.now(TZ)
+    rows = [{"start": b["start"], "time": datetime.fromisoformat(b["start"]).strftime("%-I:%M %p"), "name": b["name"],
+             "detail": f"{b['service']} · {lang_name(b['lang'])}", "shut": False} for b in book.upcoming_between(now, now + timedelta(days=60))]
+    booked = len(rows)
+    for s, e, reason in book.blocks_after(now):
+        a, z = datetime.fromisoformat(s), datetime.fromisoformat(e)
+        whole = z - a >= timedelta(hours=23)
+        rows.append({"start": s, "time": "All day" if whole else a.strftime("%-I:%M %p"), "name": "Closed" if whole else f"Closed until {z.strftime('%-I:%M %p')}",
+                     "detail": reason[:1].upper() + reason[1:], "shut": True})
+    days: dict = {}
+    for r in sorted(rows, key=lambda r: r["start"]):
+        days.setdefault(datetime.fromisoformat(r["start"]).strftime("%A %-d %B"), []).append(r)
+    return {"business": BUSINESS, "chat": CHAT[-80:], "pending": bool(desk.pending), "choices": desk.choices, "busy": _busy, "booked": booked,
+            "callbacks": len(book.open_callbacks()), "days": [{"label": d, "rows": r} for d, r in days.items()]}
+
+
+def owner_refresh():
+    for q in list(OWNER_PAGES):
+        q.put_nowait(1)
+
+
+book.on_event = tell_owner
+
+
+class HideHookKey(logging.Filter):
+    """Keep the secret webhook address out of the terminal (and out of screenshots)."""
+    def filter(self, record):
+        if isinstance(record.args, tuple):
+            record.args = tuple("/whatsapp/***" if isinstance(a, str) and a.startswith("/whatsapp/") else a for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(HideHookKey())
+
+
+def owner_only(cred: HTTPBasicCredentials = Depends(HTTPBasic())):
+    """The owner's pages hold customers' names and numbers. Any user name works; the password is OWNER_PASSWORD."""
+    want = os.getenv("OWNER_PASSWORD", "")
+    if not want:
+        raise HTTPException(503, "Set OWNER_PASSWORD in .env first (python scripts/set_owner_password.py)")
+    if not secrets.compare_digest(cred.password.encode(), want.encode()):
+        raise HTTPException(401, "Wrong password", headers={"WWW-Authenticate": "Basic"})
+
+
 GREETING = "Hello! Thanks for calling. I'm Daijobu, the clinic's assistant. You can speak in any language you like. How can I help?"
 
 
@@ -59,9 +150,12 @@ def _lang_tag(c):
 async def twiml(request: Request):
     host = os.getenv("PUBLIC_HOST") or request.headers["host"]
     langs = "".join(_lang_tag(c) for c in CALL_LANGS)
+    form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
+    view = form.get("view", "")          # the call page's own code: it comes back to us in the "setup" message
+    param = f'<Parameter name="view" value="{view}"/>' if VIEW.fullmatch(view) else ""
     xml = f"""<?xml version="1.0" encoding="UTF-8"?><Response><Connect>
 <ConversationRelay url="wss://{host}/ws" ttsLanguage="en-IN" ttsProvider="Google"{_voice("en-IN")} transcriptionLanguage="multi" transcriptionProvider="Deepgram" speechModel="nova-3-general"
- hints="{HINTS}" interruptible="true" welcomeGreeting="{GREETING}">{langs}</ConversationRelay></Connect></Response>"""
+ hints="{HINTS}" interruptible="true" welcomeGreeting="{GREETING}">{langs}{param}</ConversationRelay></Connect></Response>"""
     return Response(xml, media_type="text/xml")
 
 
@@ -86,11 +180,13 @@ def phrase(table: dict, agent) -> str:
     return table.get(getattr(agent, "lang", "en").split("-")[0], table["en"])
 
 
-WATCHERS: set = set()   # browser pages watching calls live (/events)
+VIEW = re.compile(r"[0-9a-f]{32}")
+WATCHERS: dict[str, set] = {}   # a call page's own random code -> its live connections
 
 
-def emit(event: dict):
-    for q in list(WATCHERS):
+def emit_to(view: str, event: dict):
+    """Only the page that started a call sees that call. Everyone else sees nothing."""
+    for q in list(WATCHERS.get(view, ())):
         q.put_nowait(event)
 
 
@@ -98,14 +194,20 @@ def emit(event: dict):
 async def events(socket: WebSocket):
     await socket.accept()
     q: asyncio.Queue = asyncio.Queue()
-    WATCHERS.add(q)
+    view = ""
     try:
+        view = str(json.loads(await asyncio.wait_for(socket.receive_text(), 10)).get("view", ""))
+        if not VIEW.fullmatch(view):
+            return await socket.close(4400)
+        WATCHERS.setdefault(view, set()).add(q)
         while True:
             await socket.send_text(json.dumps(await q.get(), ensure_ascii=False))
     except Exception:
         pass
     finally:
-        WATCHERS.discard(q)
+        WATCHERS.get(view, set()).discard(q)
+        if not WATCHERS.get(view):
+            WATCHERS.pop(view, None)
 
 
 def log(line):
@@ -119,6 +221,10 @@ def log(line):
 async def ws(socket: WebSocket):
     await socket.accept()
     agent = None
+    view = ""
+
+    def emit(event: dict):
+        emit_to(view, event)
 
     async def switch(code):
         if code not in CALL_LANGS:   # Twilio can't do speech-to-text for it; keep the current call language
@@ -220,10 +326,13 @@ async def ws(socket: WebSocket):
             break
         if msg["type"] == "setup":
             log("--- call started ---")
+            view = str((msg.get("customParameters") or {}).get("view", ""))
             emit({"type": "start", "greeting": GREETING})
             agent = Agent(book, caller=msg.get("from", "unknown"), on_language=switch)
             if hasattr(agent, "live_call"):
                 agent.live_call = True
+                agent.on_tool = lambda n, a, r: log(f"   TOOL {n} {a.get('day', '')} {a.get('time', '')} -> "
+                                                    + str({k: v for k, v in r.items() if k not in ("instruction", "free_slots_that_day")})[:170])
         elif msg["type"] == "prompt" and agent:
             log(f"CALLER [{msg.get('lang', '?')}]: {msg['voicePrompt']}")
             emit({"type": "caller", "text": msg["voicePrompt"], "lang": msg.get("lang", "")})
@@ -244,20 +353,25 @@ async def ws(socket: WebSocket):
     emit({"type": "end"})
 
 
-@app.get("/bookings", response_class=HTMLResponse)
+@app.get("/bookings", response_class=HTMLResponse, dependencies=[Depends(owner_only)])
 async def dashboard():
     import html
     rows = "".join(
         "<tr class='{}'><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
             html.escape(r[5] or "booked"), *(html.escape(str(x or "")) for x in (r[0], r[1], r[2], str(r[3]).replace("T", " ")[:16], r[4], r[5] or "booked")))
         for r in book.all())
+    calls = "".join("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+        html.escape(("🚨 " if urgent else "") + (name or "Caller")), html.escape(phone or ""), html.escape(reason or ""), html.escape(lang or ""))
+        for phone, name, reason, urgent, lang, _ in book.open_callbacks())
     return f"""<!doctype html><meta charset=utf-8><title>Daijobu bookings</title>
 <style>body{{font-family:system-ui;background:#f4f3ff;margin:40px;color:#1e1b4b}}h1{{color:#4338CA}}
 table{{border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 20px #4338ca22}}
 th,td{{padding:10px 16px;text-align:left;border-bottom:1px solid #eee}}th{{background:#4338CA;color:#fff}}
-tr.cancelled td{{color:#999;text-decoration:line-through}}</style>
+tr[class^=cancelled] td{{color:#999;text-decoration:line-through}}</style>
 <h1>Daijobu 大丈夫 · Sunrise Dental Clinic bookings</h1>
-<table><tr><th>Name</th><th>Phone</th><th>Service</th><th>Time</th><th>Language</th><th>Status</th></tr>{rows or "<tr><td colspan=6>No bookings yet</td></tr>"}</table>"""
+<table><tr><th>Name</th><th>Phone</th><th>Service</th><th>Time</th><th>Language</th><th>Status</th></tr>{rows or "<tr><td colspan=6>No bookings yet</td></tr>"}</table>
+<h2>Waiting for a call back</h2>
+<table><tr><th>Name</th><th>Phone</th><th>Reason</th><th>Language</th></tr>{calls or "<tr><td colspan=4>Nobody</td></tr>"}</table>"""
 
 
 MAX_CALL_SECONDS = int(os.getenv("MAX_CALL_SECONDS", "300"))   # protects the Twilio credit
@@ -272,7 +386,6 @@ async def token():
     missing = [k for k in need if not os.getenv(k)]
     if missing:
         return Response(json.dumps({"error": f"missing in .env: {', '.join(missing)}"}), status_code=503, media_type="application/json")
-    import secrets
     t = AccessToken(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_API_KEY"], os.environ["TWILIO_API_SECRET"],
                     identity=f"web-{secrets.token_hex(3)}", ttl=600)
     t.add_grant(VoiceGrant(outgoing_application_sid=os.environ["TWIML_APP_SID"], incoming_allow=False))
@@ -295,29 +408,92 @@ async def call_page():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "call.html"))
 
 
-class Unavailable(BaseModel):
-    start: str   # "2026-12-15T17:00"
-    end: str     # "2026-12-15T19:00"
-    reason: str  # "emergency surgery", "on leave", "public holiday"
+_seen: list[str] = []       # Twilio may deliver the same message twice
 
 
-class Late(BaseModel):
-    minutes: int
-    reason: str = "an emergency"
+@app.post("/whatsapp/{key}")
+async def whatsapp_in(key: str, request: Request):
+    """A WhatsApp message arrived. Twilio knows the secret address; only the owner's number is obeyed."""
+    want = os.getenv("WHATSAPP_HOOK_KEY", "")
+    if not want or not secrets.compare_digest(key.encode(), want.encode()):
+        raise HTTPException(404)
+    form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
+    sender, text, sid = str(form.get("From", "")), str(form.get("Body", "")).strip()[:500], str(form.get("MessageSid", ""))
+    if sid and sid in _seen:
+        return Response("<Response/>", media_type="text/xml")
+    _seen.append(sid)
+    del _seen[:-200]
+    if sender != f"whatsapp:{whatsapp.owner_number()}":
+        log("WHATSAPP from someone who is not the owner: sent the standard answer")
+        return Response(f"<Response><Message>Thank you for your message. To book or change an appointment at {html_escape(BUSINESS)}, please call us.</Message></Response>",
+                        media_type="text/xml")
+    log(f"WHATSAPP from owner: {text!r}")
+    if text:
+        _chat_add("owner", text)
+        background(_answer_owner(text))        # answer Twilio at once; the reply follows as its own message
+    return Response("<Response/>", media_type="text/xml")
 
 
-@app.post("/owner/unavailable")
-async def owner_unavailable(u: Unavailable):
-    """Owner blocks time off. Clashing bookings are cancelled and each customer gets an
-    apology in their own language with the next free slots (SMS sending via Twilio comes next)."""
-    s = datetime.fromisoformat(u.start).replace(tzinfo=TZ)
-    e = datetime.fromisoformat(u.end).replace(tzinfo=TZ)
-    affected = book.mark_unavailable(s, e, u.reason)
-    return {"blocked": [u.start, u.end], "cancelled": len(affected),
-            "notices": cancellation_notices(book, affected, u.reason, BUSINESS)}
+async def _answer_owner(text: str):
+    global _busy
+    async with _owner_lock:                    # one message at a time, in order
+        _busy = True
+        owner_refresh()
+        try:
+            await desk.receive(text)
+        except Exception as e:
+            log(f"OWNER MESSAGE FAILED: {type(e).__name__}: {str(e)[:160]}")
+            await _to_owner("Sorry, something went wrong. Please write 'list today' to check your bookings before you try again.")
+        finally:
+            _busy = False
+            owner_refresh()
 
 
-@app.post("/owner/late")
-async def owner_late(l: Late):
-    """Owner is running late: tell the next few hours' customers to wait, in their language."""
-    return {"notices": delay_notices(book, l.minutes, l.reason, BUSINESS)}
+_owner_lock = asyncio.Lock()
+
+
+@app.get("/owner", response_class=HTMLResponse, dependencies=[Depends(owner_only)])
+async def owner_page():
+    """The owner's chat with Daijobu, and the schedule beside it."""
+    now = time.monotonic()
+    for t in [t for t, end in TICKETS.items() if end < now]:
+        del TICKETS[t]
+    ticket = secrets.token_urlsafe(24)
+    TICKETS[ticket] = now + 12 * 3600
+    if not CHAT:
+        _chat_add("daijobu", "Hello! I'll write here when a caller books, cancels or needs you.\n\n" + HELP)
+    with open(os.path.join(os.path.dirname(__file__), "static", "owner.html"), encoding="utf-8") as f:
+        return HTMLResponse(f.read().replace("__TICKET__", ticket), headers={"Cache-Control": "no-store"})
+
+
+@app.websocket("/owner/live")
+async def owner_live(socket: WebSocket):
+    await socket.accept()
+    try:
+        ticket = str(json.loads(await asyncio.wait_for(socket.receive_text(), 10)).get("ticket", ""))
+    except Exception:
+        return await socket.close(4400)
+    if TICKETS.get(ticket, 0) < time.monotonic():
+        return await socket.close(4401)
+    q: asyncio.Queue = asyncio.Queue()
+    OWNER_PAGES.add(q)
+
+    async def show():
+        while True:
+            await socket.send_text(json.dumps(owner_state(), ensure_ascii=False))
+            await q.get()
+            while not q.empty():
+                q.get_nowait()
+    showing = asyncio.create_task(show())
+    try:
+        while True:
+            text = str(json.loads(await socket.receive_text()).get("text", "")).strip()[:500]
+            if text:
+                _chat_add("owner", text)
+                log(f"FROM OWNER: {text!r}")
+                background(_answer_owner(text))
+    except Exception:
+        pass
+    finally:
+        OWNER_PAGES.discard(q)
+        showing.cancel()

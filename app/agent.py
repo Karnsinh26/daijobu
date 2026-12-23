@@ -1,19 +1,20 @@
 """One caller's conversation: Gemini + tool calling. Transport-agnostic, so the
 same agent runs over a Twilio call or in the text tester (chat_cli.py)."""
 from __future__ import annotations
-import asyncio, difflib, os, re
+import asyncio, difflib, os, re, time
 from google import genai
 from google.genai import types
 from .booking import SLOT_MINUTES, SERVICES, AppointmentBook, parse_day, parse_time
 from .prompt import CALL_LANGS, LANGS, system_prompt
-from . import langid
+from . import langid, speech
 from .business import FALLBACK_LINE, NAME, TZ
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Each Gemini model has its own free daily limit; when one is used up, use the next.
-FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-3-flash-preview").split(",") if m.strip()]
+FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-3.5-flash,gemini-3-flash-preview").split(",") if m.strip()]
+MISSING: dict = {}        # model -> until when to skip it, after Google answered "404 not found"
 EXHAUSTED: dict = {}      # model -> quota day on which its free limit ran out
 LIVE_TIMEOUT = 6          # seconds before we give up on one model during a live call
 HEDGE_AFTER = 2.0         # no answer after this long: ask the next model too, first answer wins
@@ -30,16 +31,17 @@ def _quota_day():
 def models_now() -> list[str]:
     """Main model first, then the fallbacks, leaving out those whose free limit is used up today."""
     every = list(dict.fromkeys([MODEL, *FALLBACK_MODELS]))
-    return [m for m in every if EXHAUSTED.get(m) != _quota_day()] or every
+    left = [m for m in every if EXHAUSTED.get(m) != _quota_day()] or every
+    return [m for m in left if MISSING.get(m, 0) < time.monotonic()] or left
 
 TOOLS = types.Tool(function_declarations=[
     types.FunctionDeclaration(name="switch_language",
         description="Switch the phone voice and speech recognition to the caller's language.",
         parameters={"type": "object", "properties": {"code": {"type": "string", "enum": list(LANGS)}}, "required": ["code"]}),
     types.FunctionDeclaration(name="check_availability", description="List free appointment times for a day.",
-        parameters={"type": "object", "properties": {"day": {"type": "string", "description": "YYYY-MM-DD, 'today' or 'tomorrow'"}}, "required": ["day"]}),
+        parameters={"type": "object", "properties": {"time": {"type": "string", "description": "HH:MM 24-hour; give it to ask about one exact time"}, "day": {"type": "string", "description": "YYYY-MM-DD, 'today' or 'tomorrow'"}}, "required": ["day"]}),
     types.FunctionDeclaration(name="book_appointment", description="Two steps: first call with caller_confirmed=false to get the exact read-back text and say it to the caller; after the caller says yes, call again with the SAME details and caller_confirmed=true.",
-        parameters={"type": "object", "properties": {
+        parameters={"type": "object", "properties": {"name_in_caller_script": {"type": "string", "description": "the same name as people write it in the caller's language, e.g. रूपाली for a Hindi or Marathi caller"}, 
             "name": {"type": "string", "description": "Caller's name in English letters"},
             "service": {"type": "string", "enum": SERVICES},
             "day": {"type": "string"}, "time": {"type": "string", "description": "24-hour HH:MM"},
@@ -103,6 +105,12 @@ OWNER_WORDS = re.compile(r"\b(owner|doctor|dentist|manager|human|person|someone|
                          r"dueño|doctor[ae]?|persona|precio|propriétaire|médecin|prix|arzt|chef|preis)\b|मालक|मालिक|डॉक्टर|ओनर|किंमत|कीमत|फीस|फी|खर्च|पैसे|इंसान|माणूस|औषध|दवा|院長|先生|料金|値段", re.I)
 SPEAK_IN = re.compile(r"\b(?:talk|speak)(?:ing)?\s+in\s+(?!a\b|the\b|an\b|detail|private|person|future)\w+", re.I)
 
+# The caller's answer starts with a clear yes ("हां, साढ़े बारह चलेगा") and takes nothing back
+SAID_YES = re.compile(r"^\W*(yes|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|चालेल|चलेगा)(?![\w\u0900-\u097F])", re.I)
+BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako)\b|नहीं|नही|लेकिन|मगर|रुक|बदल|नाही|नको|पण|थांब", re.I)
+
+SAYS_TAKEN = re.compile(r"(not|isn'?t|no longer) (available|free)|unavailable|already (booked|taken)|(उपलब्ध|खाली|फ्री) नहीं|व्यस्त|(उपलब्ध|रिकाम[ीा]|मोकळ[ीा]) नाही", re.I)
+
 LIVE_TOOLS = types.Tool(function_declarations=[f for f in TOOLS.function_declarations if f.name != "switch_language"])
 
 TODAY_WORDS = re.compile(r"today|tonight|this (?:morning|afternoon|evening)|\baaj\b|आज|hoy|aujourd|heute|今日|今天|오늘|oggi|hoje|сегодня|bugün|hari ini|hôm nay|วันนี้|vandaag|dzi[sś]|இன்று|ఈరోజు|ఈ రోజు|ಇಂದು|ഇന്ന്", re.I)
@@ -127,6 +135,10 @@ class Agent:
         self.asked_language = -1    # turn in which she asked "which language?"
         self.owner_checked = -1     # turn in which a callback was questioned once
         self.last_words = 0
+        self.refused_turn = -1      # turn in which the calendar itself said "not free"
+        self.cancelled_turn = -1    # turn in which a booking was cancelled
+        self.quick = None           # a fixed sentence to say next instead of asking the model
+        self.on_tool = None         # called with (name, arguments, result), for the log
         self.language_turn = -1     # turn in which the caller only asked to change language
         self.chosen = None          # language the caller asked for by name ("I want to talk in Marathi")
         self.user_texts: list[str] = []
@@ -134,6 +146,13 @@ class Agent:
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
 
     async def _run_tool(self, name, a):
+        self.quick = None
+        r = await self._tool(name, a)
+        if self.on_tool:
+            self.on_tool(name, a, r)
+        return r
+
+    async def _tool(self, name, a):
         if name == "request_owner_callback" and self.language_turn == self.turn:
             return {"error": "The caller only asked to change the language, not for the owner. No callback was sent. "
                              "Don't mention the owner; just say in the new language that you can help, and continue."}
@@ -161,7 +180,16 @@ class Agent:
                 return {"ok": True, "language": LANGS[self.lang]}
             if name == "check_availability":
                 d = parse_day(a["day"])
-                return {"day": d.isoformat(), "free_slots": [t.strftime("%H:%M") for t in self.book.slots_for(d)]}
+                free = self.book.slots_for(d)
+                r = {"day": d.isoformat(), "free_slots": [self._both_clocks(t) for t in free]}
+                if a.get("time"):
+                    t = parse_time(a["time"])
+                    r = {"day": d.isoformat(), "time": self._both_clocks(t), "is_free": t in free, **({} if t in free else r)}
+                    if t not in free:
+                        self.refused_turn = self.turn
+                elif not free:
+                    self.refused_turn = self.turn
+                return r
             if name == "book_appointment" and self.live_call and parse_day(a.get("day", "")) == datetime.now(TZ).date() \
                     and not TODAY_WORDS.search(" ".join(self.user_texts)):
                 return {"booked": False, "instruction": "The caller never said 'today'. Ask which day they want (in their language) before booking."}
@@ -172,28 +200,35 @@ class Agent:
                 key = (a["name"].strip().lower(), a["service"], d.isoformat(), t.strftime("%H:%M"))
                 if t not in self.book.slots_for(d):
                     self.pending = None
+                    self.refused_turn = self.turn
                     return {"booked": False, "reason": self.book.why_unavailable(d, t) or "That exact time is not free.",
-                            "free_slots_that_day": [x.strftime("%H:%M") for x in self.book.slots_for(d)],
+                            "free_slots_that_day": [self._both_clocks(x) for x in self.book.slots_for(d)],
                             "instruction": "Tell the caller this exact time is not free and offer these times. Never book a different time without asking."}
                 gate_ok = self.pending is not None and self.pending[0] == key and self.pending[1] < self.turn
                 if not gate_ok and a.get("caller_confirmed") and (self._read_back_earlier(t) or self._caller_restated(t, a["name"])):
                     gate_ok = True   # we already read this exact time back to the caller in an earlier turn
+                if not gate_ok and self.live_call and self._read_back_earlier(t) and SAID_YES.search(self.last_user) and not BUT_NO.search(self.last_user):
+                    gate_ok = a["caller_confirmed"] = True      # we asked about this time and they said yes: don't ask again
                 if not a.get("caller_confirmed") or not gate_ok:
                     if not a.get("caller_confirmed") and self.said and self.said[-1][0] == self.turn - 1 and self._read_back_earlier(t) \
                             and any(p in self.said[-1][1] for p in self._time_pats(t)):
                         # we asked this in our last reply without using the tool; don't ask the same thing twice
-                        return {"booked": False, "status": "already_read_back",
+                        return {"booked": False, "time_is_free": True, "status": "already_read_back",
                                 "instruction": "You read this time back in your last reply. If the caller's latest message is a clear yes, call book_appointment again NOW with the same details and caller_confirmed=true. If it is not a clear yes, answer what they said instead."}
                     self.pending = (key, self.turn)
                     when = f"{d.strftime('%A %d %B')} at {t.strftime('%-I:%M %p')}"
-                    return {"booked": False, "status": "needs_caller_confirmation",
+                    if self.live_call:
+                        self.quick = speech.read_back(self.lang, self._spoken_name(a), a["service"], d, t, self.cancelled_turn == self.turn)
+                    return {"booked": False, "time_is_free": True, "status": "needs_caller_confirmation",
                             "read_back": f"{a['name']}, {a['service']}, {when}",
-                            "instruction": "In ONE question, read ALL of these details back in the caller's language (name, service, day AND time, with the time in digits) and ask if everything is right. Don't check the name on its own. Do not say it is booked yet."}
+                            "instruction": "This time IS FREE; it only waits for the caller's yes. Never say it is taken. In ONE question, read ALL of these details back in the caller's language (name, service, day AND time, with the time in digits) and ask if everything is right. Don't check the name on its own. Do not say it is booked yet."}
                 self.pending = None
                 r = self.book.book(a["name"], self.caller, a["service"], parse_day(a["day"]), parse_time(a["time"]), self.lang,
                                    urgent=bool(a.get("urgent")))
                 if self.on_booked:
                     await self.on_booked(r, self.lang)
+                if self.live_call and langid.size(self.last_user) <= 9 and "?" not in self.last_user:   # nothing else to answer
+                    self.quick = speech.booked(self.lang, self._spoken_name(a), a["service"], d, t)
                 return {"booked": True, **r}
             if name == "find_my_bookings":
                 return {"bookings": self.book.find_bookings(self.caller, a.get("name", ""))}
@@ -210,6 +245,7 @@ class Agent:
                             "instruction": "Ask the caller to confirm they want to cancel THIS booking. Do not say it is cancelled yet."}
                 self.pending = None
                 ok = self.book.cancel(self.caller, a.get("name", ""), d, t)
+                self.cancelled_turn = self.turn if ok else -1
                 return {"cancelled": ok} if ok else {"cancelled": False, "reason": "No matching booking found."}
             if name == "request_owner_callback":
                 self.book.add_callback(self.caller, a.get("name", ""), a["reason"], bool(a.get("urgent")), self.lang)
@@ -227,23 +263,31 @@ class Agent:
             return {"error": str(e)}
         return {"error": "unknown tool"}
 
+    def _spoken_name(self, a) -> str:
+        """The name in the script of the voice that will say it: a Hindi voice says "रूपाली" better than "Rupali"."""
+        own = (a.get("name_in_caller_script") or "").strip()
+        return own if own and script_of(own) == LANG_SCRIPT.get(self.lang, "latin") else a["name"].strip()
+
+    @staticmethod
+    def _both_clocks(t) -> str:
+        """"16:00 (4:00 PM)": the model once said "4 PM is not available, but we have 4:00 PM"."""
+        return f"{t:%H:%M}" + (f" ({t:%-I:%M %p})" if t.hour > 12 else "")
+
     def _free_times(self) -> str:
-        """The next open days in words a small model can't misread: open range, then only the taken times."""
+        """The next open days, listing only the times that really are free."""
         rows, d, today = [], datetime.now(TZ).date(), datetime.now(TZ).date()
         for _ in range(8):
-            free = [t.strftime("%H:%M") for t in self.book.slots_for(d)]
+            free = [self._both_clocks(t) for t in self.book.slots_for(d)]
             if free:
-                a, b = (int(x[:2]) * 60 + int(x[3:]) for x in (free[0], free[-1]))
-                gone = [x for x in (f"{m // 60:02d}:{m % 60:02d}" for m in range(a, b + 1, SLOT_MINUTES)) if x not in free]
                 tag = " = TODAY" if d == today else " = TOMORROW" if d == today + timedelta(days=1) else ""
-                rows.append(f"- {d.strftime('%A %d %B')} ({d.isoformat()}){tag}: every {SLOT_MINUTES} minutes from {free[0]} to {free[-1]} is FREE"
-                            + (f", except TAKEN: {', '.join(gone)}" if gone else ", nothing taken"))
+                rows.append(f"- {d.strftime('%A %d %B')} ({d.isoformat()}){tag}: {', '.join(free)}")
             d += timedelta(days=1)
             if len(rows) == 4:
                 break
-        return ("FREE TIMES RIGHT NOW (24-hour clock; use these directly, call check_availability only for later days):\n" + "\n".join(rows)
-                + "\nIf the caller names a time that is free here, it IS available: read it back with book_appointment. "
-                  "Never say a free time is unavailable. If they name no time, offer at most three.")
+        return ("ALL FREE TIMES (use these directly, call check_availability only for later days):\n" + "\n".join(rows)
+                + "\nA time in this list IS free. A time that is not in the list is taken: never offer it. When you offer times, pick at most three "
+                  "from the list that fit what the caller asked (for 'between 12 and 3', only times from 12:00 to 15:00). "
+                  "As soon as you know name, service, day and a time from the list, call book_appointment.")
 
     def _live_config(self):
         """Live calls: today's free times and the language are already in the instructions, so most
@@ -268,6 +312,8 @@ class Agent:
         transient = ("429", "503", "500", "504", "404", "UNAVAILABLE", "disconnected", "timed out", "Timeout", "Connection")
         if not (any(c in text for c in transient) or isinstance(e, (ConnectionError, TimeoutError, asyncio.TimeoutError))):
             raise e
+        if "404" in text:
+            MISSING[model] = time.monotonic() + 600       # don't lose time on it again for ten minutes
         print(f"   ⏳ {model} busy ({text[:80] or 'too slow'})")
         m = re.search(r"retry in ([\d.]+)s", text)
         return float(m.group(1)) + 1 if m else None
@@ -275,7 +321,8 @@ class Agent:
     async def _race(self, models, config):
         """Live call: ask the first model; if it hasn't answered in HEDGE_AFTER seconds, ask the next one
         as well and use whichever answers first. Raises the last error if none does."""
-        queue, running, last = list(models), {}, asyncio.TimeoutError()
+        queue = list(models) if len(models) > 1 else list(models) * 2     # only one left: a second try often overtakes a stuck first one
+        running, last = {}, asyncio.TimeoutError()
         loop = asyncio.get_running_loop()
         try:
             while queue or running:
@@ -347,8 +394,11 @@ class Agent:
 
     def _read_back_earlier(self, t) -> bool:
         pats = self._time_pats(t)
-        one_time = lambda text: len(set(re.findall(r"\d{1,2}[:.]\d{2}", text))) <= 1   # "10:00, 10:30 or 11:00" is an offer
-        return any(turn < self.turn and one_time(text) and any(p in text for p in pats) for turn, text in self.said)
+        hour = r"(?<![\d:.])\d{1,2}(?=\s*(?:बजे|वाजता|वाजे))"        # "दोपहर 1 बजे" says the time without ":00"
+        one_time = lambda text: len(set(re.findall(rf"\d{{1,2}}[:.]\d{{2}}|{hour}", text))) <= 1   # "10:00, 10:30 or 11:00" is an offer
+        said = lambda text: any(p in text for p in pats) or (t.minute == 0 and str(t.hour % 12 or 12) in re.findall(hour, text))
+        plain = str.maketrans("०१२३४५६७८९", "0123456789")
+        return any(turn < self.turn and one_time(x) and said(x) for turn, text in self.said for x in [text.translate(plain)])
 
     def _booking_pending(self, turn) -> bool:
         """A booking (not a cancellation, which also uses self.pending) was read back in this turn."""
@@ -411,6 +461,8 @@ class Agent:
         # "सनराइज डेंटल क्लिनिक (Sunrise Dental Clinic)" would be read aloud twice: say the name once
         out = re.sub(rf"(?:सनरा\S*\s+डें\S*\s+क्लि\S*\s*)?\(\s*{re.escape(NAME)}\s*\)", NAME, out)
         out = re.sub(r"(?<!\w)'([^'\n]{2,40})'(?!\w)", r"\1", out)      # 'Dental check-up' -> no quote marks
+        if self.live_call and self.lang[:2] in ("hi", "mr"):    # one Telugu letter in a Hindi name makes the voice stumble
+            out = speech.to_devanagari(out)
         if self.live_call:      # "कर्णसिंह देसाई (Karnsinh Desai)" would be read aloud twice
             out = re.sub(r"\s*\([^)]*\)", "", out)
         self.said.append((self.turn, out))
@@ -478,7 +530,7 @@ class Agent:
             return "(system: the caller probably named a language but it was misheard. Ask which language they want. Use no tools.)"
         prev, self.last_heard = self.last_heard, (lang if sure >= 0.9 and words >= 3 else None, self.turn)
         prev_words, self.last_words = self.last_words, words
-        if LANG_SCRIPT.get(self.lang) and script_of(text) == "latin" and words < 3 and not ENGLISH.search(text):
+        if LANG_SCRIPT.get(self.lang) not in (None, "latin") and script_of(text) == "latin" and words < 3 and not ENGLISH.search(text):
             return (f"(system: speech recognition garbled this short answer. Reply only in {LANGS[self.lang]}. If it sounds like a yes, "
                     "'confirm' or 'book it' to your last question, check that; otherwise ask them to repeat. Never contact the owner for this.)")
         if not lang or lang == now or sure < 0.9 or words < 3:
@@ -517,10 +569,20 @@ class Agent:
             user_text = MARATHI_MISHEARD.sub("मराठी", user_text)
             user_text = MARATHI_ENGLISH.sub(r"\1 in Marathi", user_text)
             self.last_user = self.user_texts[-1] = user_text
+        odd = ""
+        if self.live_call and self.lang[:2] in ("en", "hi", "mr") and speech.has_other_indic(user_text) and langid.size(user_text) < 6:
+            odd = langid.detect(user_text)[0] or ""       # one short answer in Telugu letters is misheard Hindi; two in a row is a Telugu caller
+            if odd not in {c.split("-")[0] for c in self.langs_used} and self.last_heard != (odd, self.turn - 1):
+                user_text = speech.to_devanagari(user_text)
+                self.last_user = self.user_texts[-1] = user_text
+            else:
+                odd = ""
         note = await self._hear(user_text) if self.live_call else ""
+        if odd:
+            self.last_heard = (odd, self.turn)
         self.history.append(types.Content(role="user", parts=[types.Part(text=f"{user_text}\n{note}".strip())]))
         spoken = []      # text said earlier in this turn (e.g. before end_call)
-        nudged = reread = relang = False
+        nudged = reread = relang = recheck = False
         for _ in range(6):  # allow a few tool rounds
             content = None
             for _try in range(3):  # Gemini occasionally returns an empty reply — retry
@@ -545,8 +607,15 @@ class Agent:
             calls = [p.function_call for p in content.parts if p.function_call]
             if not calls:
                 out = self._merge(spoken)
+                if self.live_call and not recheck and self.refused_turn != self.turn and SAYS_TAKEN.search(out):
+                    recheck, spoken = True, []       # the model says "not available" but never asked the calendar
+                    self.history.pop()
+                    self.history.append(types.Content(role="user", parts=[types.Part(text=
+                        "(system: not said yet. You may only call a time taken after the calendar says so. Call check_availability now with the day "
+                        "AND the exact time the caller asked for, then answer from its result.)")]))
+                    continue
                 want = LANG_SCRIPT.get(self.lang)
-                if self.live_call and want and script_of(out) == "latin" and not relang:
+                if self.live_call and want not in (None, "latin") and script_of(out) == "latin" and not relang:
                     # One garbled word ("Búsquela") must not make her answer a Marathi caller in Spanish
                     relang, spoken = True, []
                     self.history.pop()
@@ -572,6 +641,9 @@ class Agent:
                 result = await self._run_tool(c.name, dict(c.args or {}))
                 parts.append(types.Part.from_function_response(name=c.name, response=result))
             self.history.append(types.Content(role="user", parts=parts))
+            if self.quick and not self.ended:      # the exact sentence is already known: no second Gemini call
+                self.history.append(types.Content(role="model", parts=[types.Part(text=self.quick)]))
+                return self.quick
             if self.ended and spoken:   # goodbye already said and call hung up: done, no extra Gemini call
                 return self._merge(spoken)
         return "Sorry, one moment please."

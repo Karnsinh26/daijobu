@@ -44,12 +44,12 @@ Tick `[x]` when a feature is built **and** tested.
 - [ ] Publish the score table in README + demo video ("tested on 53 calls in 20 languages")
 - [ ] Owner's Google Calendar / Outlook sync (busy = no booking; bookings appear in owner's calendar)
 - [ ] Owner working rules (lunch break, max bookings per day, no Friday evenings…)
-- [ ] Show callbacks list on owner dashboard
+- [x] Show callbacks list on owner dashboard
 
 ## 📲 Owner ↔ Agent two-way messaging (bookmarked 14 Dec)
-- [ ] Every new booking → instant WhatsApp/SMS to the owner: customer name, service, date & time, language
-- [ ] Owner replies in plain words to that booking message, e.g. "move him to tomorrow", "next free slot today", "cancel, I have an emergency"
-- [ ] Agent understands the reply, finds the new slot, and **confirms with the owner first** ("Move Aarav to today 6:00 PM? Reply YES")
+- [x] Every new booking → instant message to the owner on the /owner chat page (WhatsApp code ready, needs a registered sender): customer name, service, date & time, language
+- [x] Owner replies in plain words to that booking message, e.g. "move him to tomorrow", "next free slot today", "cancel, I have an emergency"
+- [x] Agent understands the reply, finds the new slot, and **confirms with the owner first** ("Move Aarav to today 6:00 PM? Reply YES")
 - [ ] After owner says yes → agent messages **and** calls the customer in their language: reason, apology, new time
 - [ ] Customer can accept or ask for another time on that call → agent rebooks and tells the owner the final slot
 - [ ] All of it logged on the booking (original time → new time, reason, who changed it)

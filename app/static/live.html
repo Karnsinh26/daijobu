@@ -272,7 +272,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <span class="material-symbols-outlined text-[20px] text-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
             <span id="summary-text" class="font-headline text-label-lg text-on-surface tabular-nums" data-design-text-token="label-lg">Call ended · 0:31 · booking saved</span>
           </div>
-          <span class="font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm"><a href="/bookings" target="_blank" class="underline">Owner dashboard: all bookings</a></span>
+          <span class="font-body text-label-sm text-on-surface-variant" data-design-text-token="label-sm"><a href="/owner" target="_blank" class="underline">Open the owner's chat</a></span>
         </div>
 
         <!-- Editorial Hairline-Divided Transcript Feed -->
@@ -445,8 +445,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     }
 
     // ----- live events from the server -----
+    const VIEW = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
     function listen(){
       const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/events');
+      ws.onopen = () => ws.send(JSON.stringify({view: VIEW}));   // this page only hears its own call
       ws.onmessage = (m) => {
         const e = JSON.parse(m.data);
         if (!call) return;                       // only show the call this page started
@@ -516,7 +518,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       label.textContent = 'Connecting…'; statusLine.textContent = 'Connecting…';
       try {
         const d = await getDevice();
-        call = await d.connect();
+        call = await d.connect({params: {view: VIEW}});
         call.on('accept', () => {
           t0 = Date.now(); label.textContent = 'End call'; setLang('en'); setOrb('speaking');
           tick = setInterval(() => { timerLine.textContent = `${fmt(now())} / ${fmt(MAX)}`; drawBlocks(); }, 250);

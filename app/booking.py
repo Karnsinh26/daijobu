@@ -25,8 +25,16 @@ class AppointmentBook:
         self.db.execute("CREATE TABLE IF NOT EXISTS blocks(start TEXT, end TEXT, reason TEXT)")
         # callers Daijobu couldn't fully help, or who asked to be called back
         self.db.execute("CREATE TABLE IF NOT EXISTS callbacks(phone TEXT, name TEXT, reason TEXT, urgent INTEGER, lang TEXT, at TEXT, done INTEGER DEFAULT 0)")
+        self.on_event = None      # called with ("booked" | "cancelled" | "callback", details) after a caller changes something
         self.holidays = _holidays.country_holidays(COUNTRY, subdiv=SUBDIV)
         self.db.commit()
+
+    def _event(self, kind: str, **details):
+        if self.on_event:
+            try:
+                self.on_event(kind, details)
+            except Exception as e:      # telling the owner must never undo or break a booking
+                print(f"EVENT FAILED: {type(e).__name__}: {e}")
 
     # ---------- availability ----------
     def _blocked(self, t: datetime) -> str | None:
@@ -76,14 +84,19 @@ class AppointmentBook:
         self.db.execute("INSERT INTO appts(name, phone, service, start, lang, status, urgent) VALUES(?,?,?,?,?, 'booked', ?)",
                         (name, phone, service, start.isoformat(), lang, int(urgent)))
         self.db.commit()
+        self._event("booked", name=name, phone=phone, service=service, start=start.isoformat(), lang=lang, urgent=urgent)
         return {"name": name, "service": service, "when": start.strftime("%A %d %B, %-I:%M %p")}
 
     def cancel(self, phone: str, name: str, day: date, at: time) -> bool:
         """Customer cancels their own booking. Matches on phone or name + exact time."""
         start = datetime.combine(day, at, TZ).isoformat()
+        rows = self.db.execute("SELECT name, phone, service, start, lang FROM appts WHERE status='booked' AND start=? AND (phone=? OR lower(name)=lower(?))",
+                               (start, phone, name)).fetchall()
         cur = self.db.execute("UPDATE appts SET status='cancelled_by_customer' WHERE status='booked' AND start=? AND (phone=? OR lower(name)=lower(?))",
                               (start, phone, name))
         self.db.commit()
+        for r in rows:
+            self._event("cancelled", **dict(zip(["name", "phone", "service", "start", "lang"], r)))
         return cur.rowcount > 0
 
     def find_bookings(self, phone: str, name: str = "") -> list[dict]:
@@ -96,6 +109,7 @@ class AppointmentBook:
         self.db.execute("INSERT INTO callbacks(phone, name, reason, urgent, lang, at) VALUES(?,?,?,?,?,?)",
                         (phone, name, reason, int(urgent), lang, datetime.now(TZ).isoformat()))
         self.db.commit()
+        self._event("callback", name=name, phone=phone, reason=reason, urgent=urgent, lang=lang)
 
     def open_callbacks(self):
         return self.db.execute("SELECT phone, name, reason, urgent, lang, at FROM callbacks WHERE done=0 ORDER BY urgent DESC, at").fetchall()
@@ -119,6 +133,30 @@ class AppointmentBook:
         rows = self.db.execute("SELECT name, phone, service, start, lang FROM appts WHERE status='booked' AND start>=? AND start<?",
                                (start.isoformat(), end.isoformat())).fetchall()
         return [dict(zip(["name", "phone", "service", "start", "lang"], r)) for r in rows]
+
+    def move(self, old_start: str, new: datetime) -> bool:
+        """Owner moves a booking to a free time. False if the time isn't free or the booking is gone."""
+        if new.time() not in self.slots_for(new.date()):
+            return False
+        self.db.execute("DELETE FROM appts WHERE start=? AND status!='booked'", (new.isoformat(),))
+        cur = self.db.execute("UPDATE appts SET start=? WHERE start=? AND status='booked'", (new.isoformat(), old_start))
+        self.db.commit()
+        return cur.rowcount == 1
+
+    def _day_range(self, day: date):
+        a = datetime.combine(day, time(0, 0), TZ)
+        return a.isoformat(), (a + timedelta(days=1)).isoformat()
+
+    def blocks_on(self, day: date) -> list:
+        a, b = self._day_range(day)
+        return self.db.execute("SELECT start, end, reason FROM blocks WHERE start>=? AND start<?", (a, b)).fetchall()
+
+    def blocks_after(self, now: datetime) -> list:
+        return self.db.execute("SELECT start, end, reason FROM blocks WHERE end>? ORDER BY start", (now.isoformat(),)).fetchall()
+
+    def unblock(self, day: date):
+        self.db.execute("DELETE FROM blocks WHERE start>=? AND start<?", self._day_range(day))
+        self.db.commit()
 
     def next_free_slots(self, after: datetime, count: int = 3) -> list[datetime]:
         out, day = [], after.date()

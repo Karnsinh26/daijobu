@@ -69,13 +69,13 @@ def test_daijobu_asks_again_when_nothing_is_heard(monkeypatch):
         assert json.loads(ws.receive_text())["token"] == server.STILL_THERE["hi"]
 
 
-def test_free_times_name_only_the_taken_slots(tmp_path):
+def test_free_times_list_only_free_slots(tmp_path):
     from tests.test_booking_gate import DAY
     from app.booking import parse_day, parse_time
     a, _ = make(tmp_path, {})
     a.book.book("X", "+1", "Dental check-up", parse_day(DAY), parse_time("14:00"), "en-IN")
     row = next(r for r in a._free_times().splitlines() if DAY in r)
-    assert "from 10:00 to 18:30 is FREE, except TAKEN: 14:00" in row
+    assert "13:30 (1:30 PM), 14:30" in row and "14:00" not in row
 
 
 def test_slow_model_is_overtaken_and_404_moves_on(tmp_path, monkeypatch):
@@ -104,3 +104,12 @@ def test_short_garble_does_not_switch_to_english(tmp_path):
     assert a.lang == "hi-IN"
     asyncio.run(a._hear("What time is free"))
     assert a.lang.startswith("en")
+
+
+def test_a_missing_model_is_skipped_for_a_while(monkeypatch):
+    from app import agent as ag
+    monkeypatch.setattr(ag, "MISSING", {})
+    monkeypatch.setattr(ag, "EXHAUSTED", {})
+    gone = ag.models_now()[-1]
+    ag.Agent._model_trouble(gone, RuntimeError("404 NOT_FOUND"))
+    assert gone not in ag.models_now() and ag.models_now()

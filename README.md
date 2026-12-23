@@ -13,6 +13,21 @@ Callers speak Hindi, Marathi, English and more — even switching mid-call — a
 ## Credits
 Booking logic adapted from [Saad-Umar/urdu-voice-agent](https://github.com/Saad-Umar/urdu-voice-agent) (MIT, see `LICENSE-reference-urdu-agent`). Rebuilt for Twilio Conversation Relay with multilingual switching, Gemini tool calling and persistent SQLite storage.
 
+## The owner's side: a chat
+
+The page `/owner` is a chat between the owner and Daijobu, with the live schedule beside it. She writes there about every booking, cancellation and callback request. The owner answers in plain words, in any language:
+"I'm 20 minutes late", "cancel 4 PM", "move Rahul to tomorrow 5 PM", "block tomorrow", "list today".
+
+- **Nothing changes until the owner replies YES.** Daijobu first says back exactly what she will do and who is affected.
+- Everyday messages are read by plain code (`app/owner.py`). Only other wording goes to Gemini, and an unclear message changes nothing.
+- For every change she writes the customer a message in the language they spoke on the phone, with the next free times.
+- `/owner` and `/bookings` need a password. A visitor on the call page can only see their own call.
+
+Set the password with `python scripts/set_owner_password.py`, start the server and open `/owner`.
+
+**Not connected yet: WhatsApp.** The customer messages are written and shown to the owner, but not sent. The sending and receiving code
+(`app/whatsapp.py`, `scripts/setup_whatsapp.py`) is written and unit-tested; it needs a WhatsApp sender registered with Meta, which is the next step.
+
 ## Languages on live phone calls
 
 Daijobu's brain (Gemini) is set up for 25 languages in chat. It is tested with 51 scripted conversations; the latest score is in `evals/results.md`.
