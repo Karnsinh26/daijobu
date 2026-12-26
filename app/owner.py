@@ -245,6 +245,9 @@ class OwnerDesk:
             return
         when = nice(datetime.fromisoformat(a["start"]))
         body = f"{a['name']} · {a['service']}\n{when}\nSpoke {lang_name(a['lang'])}{self._phone(a)}"
+        if kind == "changed":
+            self.last = a["start"]
+            return await self.to_owner(f"🔁 Changed by the customer\n{a['name']} · {a['service']}\nfrom {nice(datetime.fromisoformat(a['old']))}\nto {when}{self._phone(a)}")
         if kind == "booked":
             self.last = a["start"]
             await self.to_owner(("🚨 URGENT booking" if a.get("urgent") else "📅 New booking") + f"\n{body}\n\nTo change it, reply for example: cancel it, or move it to 5 PM")

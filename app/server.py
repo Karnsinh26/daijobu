@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from html import escape as html_escape
 from urllib.parse import parse_qsl
 from .booking import TZ
-from . import whatsapp
+from . import speech, whatsapp
 from .owner import HELP, OwnerDesk, lang_name
 
 BUSINESS = os.getenv('BUSINESS_NAME', 'Sunrise Dental Clinic')
@@ -121,7 +121,10 @@ MULTI = {"en", "es", "fr", "de", "hi", "ru", "pt", "ja", "it", "nl", "mr"}
 HINTS = os.getenv("CALL_HINTS", "Daijobu,Sunrise Dental,Karnsinh,Desai,Rahul,Sharma,Abhishek,María López,check-up,Sunday,रविवार,सोमवार,Marathi,मराठी,Hindi,हिंदी,रद्द,सव्वीस,3 PM")
 
 # Speech recognition per language, from Twilio's Conversation Relay defaults table.
-GOOGLE_LONG = {"kn-IN", "ml-IN", "mr-IN", "te-IN"}
+# Deepgram added its own models for these during 2026. Twilio's table still lists Google for them, so we ask for
+# Deepgram during the call: if Twilio says no, the call goes on with the old engine and we don't ask again.
+OWN_MODEL = set(os.getenv("DEEPGRAM_OWN_MODEL", "mr,kn,ml").split(","))
+GOOGLE_LONG = {"kn-IN", "ml-IN", "mr-IN"}
 NOVA2 = {"th-TH"}
 
 
@@ -149,14 +152,47 @@ def _lang_tag(c):
 @app.api_route("/twiml", methods=["GET", "POST"])
 async def twiml(request: Request):
     host = os.getenv("PUBLIC_HOST") or request.headers["host"]
-    langs = "".join(_lang_tag(c) for c in CALL_LANGS)
     form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
     view = form.get("view", "")          # the call page's own code: it comes back to us in the "setup" message
-    param = f'<Parameter name="view" value="{view}"/>' if VIEW.fullmatch(view) else ""
-    xml = f"""<?xml version="1.0" encoding="UTF-8"?><Response><Connect>
-<ConversationRelay url="wss://{host}/ws" ttsLanguage="en-IN" ttsProvider="Google"{_voice("en-IN")} transcriptionLanguage="multi" transcriptionProvider="Deepgram" speechModel="nova-3-general"
- hints="{HINTS}" interruptible="true" welcomeGreeting="{GREETING}">{langs}{param}</ConversationRelay></Connect></Response>"""
-    return Response(xml, media_type="text/xml")
+    return Response(relay_xml(host, view), media_type="text/xml")
+
+
+def relay_xml(host: str, view: str, tries: int = 0, code: str = "en-IN", greeting: str = GREETING) -> str:
+    langs = "".join(_lang_tag(c) for c in CALL_LANGS)
+    view = view if VIEW.fullmatch(view) else ""
+    param = (f'<Parameter name="view" value="{view}"/>' if view else "") + ('<Parameter name="resume" value="1"/>' if tries else "")
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?><Response><Connect action="https://{host}/relay-ended?tries={tries}&amp;view={view}">
+<ConversationRelay url="wss://{host}/ws" ttsLanguage="{code}" ttsProvider="Google"{_voice(code)} transcriptionLanguage="multi" transcriptionProvider="Deepgram" speechModel="nova-3-general"
+ hints="{HINTS}" interruptible="true" partialPrompts="true" welcomeGreeting="{greeting}">{langs}{param}</ConversationRelay></Connect></Response>"""
+    return xml
+
+
+# When speech recognition or the voice breaks, Twilio ends the session, and without an answer here the whole call
+# (26 December: "Deepgram connection attempt timed out after 2s"). We connect the same call again and she goes on.
+SAVED: dict = {}        # CallSid -> (time, agent, view): what she knew in that call
+MAX_RETRIES = 2
+WELCOME_BACK = {"en": "Sorry, the line dropped for a moment. Could you say that again?", "hi": "माफ़ कीजिए, लाइन एक पल के लिए कट गई थी। क्या आप फिर से बोलेंगे?",
+    "mr": "माफ करा, लाईन क्षणभर कट झाली होती. पुन्हा सांगाल का?", "es": "Perdone, se ha cortado un momento. ¿Puede repetirlo?",
+    "fr": "Pardon, la ligne a coupé un instant. Pouvez-vous répéter ?", "de": "Entschuldigung, die Leitung war kurz weg. Können Sie das wiederholen?",
+    "ja": "申し訳ありません、一瞬途切れました。もう一度お願いできますか？"}
+
+
+@app.post("/relay-ended")
+async def relay_ended(request: Request):
+    form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
+    code, tries = form.get("ErrorCode", ""), request.query_params.get("tries", "0")
+    tries = int(tries) if tries.isdigit() else MAX_RETRIES
+    _, agent, _ = SAVED.get(form.get("CallSid", ""), (0, None, ""))
+    broke = bool(code) or form.get("SessionStatus") == "failed"
+    if not broke or form.get("SessionStatus") == "completed" or code == "64104" or (agent and agent.ended):
+        SAVED.pop(form.get("CallSid", ""), None)
+        return Response("<Response><Hangup/></Response>", media_type="text/xml")
+    log(f"   CALL BROKE ({code} {form.get('ErrorMessage', '')[:120]}): " + ("connecting again" if tries < MAX_RETRIES else "giving up"))
+    if tries >= MAX_RETRIES:
+        return Response("<Response><Say>Sorry, we have a problem with the line. Please call again in a few minutes.</Say><Hangup/></Response>", media_type="text/xml")
+    host = os.getenv("PUBLIC_HOST") or request.headers["host"]
+    lang = getattr(agent, "lang", "en-IN")
+    return Response(relay_xml(host, request.query_params.get("view", ""), tries + 1, lang, phrase(WELCOME_BACK, agent) if agent else GREETING), media_type="text/xml")
 
 
 WAIT_AFTER = 4    # seconds of silence before Daijobu says "one moment"
@@ -202,7 +238,7 @@ async def events(socket: WebSocket):
         WATCHERS.setdefault(view, set()).add(q)
         while True:
             await socket.send_text(json.dumps(await q.get(), ensure_ascii=False))
-    except Exception:
+    except (Exception, asyncio.CancelledError):      # page closed, or Ctrl+C
         pass
     finally:
         WATCHERS.get(view, set()).discard(q)
@@ -233,6 +269,22 @@ async def ws(socket: WebSocket):
         log(f"switch -> voice {code}, hearing {stt}")
         emit({"type": "switch", "lang": code})
         await socket.send_text(json.dumps({"type": "language", "ttsLanguage": code, "transcriptionLanguage": stt}))
+        engine.update(base="", fallback=stt, at=0.0)
+        base = code.split("-")[0]
+        if base in OWN_MODEL and not resumed:       # after a break we stay on the engine that works
+            log(f"   listening with Deepgram's own {base} model")
+            engine.update(base=base, at=time.monotonic())
+            await socket.send_text(json.dumps({"type": "language", "transcriptionLanguage": code, "transcriptionProvider": "Deepgram", "speechModel": "nova-3-general"}))
+
+    async def old_engine(why: str):
+        """Listen again with the engine we used before."""
+        log(f"   {why}: listening with {engine['fallback']} again")
+        engine.update(base="", at=0.0)
+        await socket.send_text(json.dumps({"type": "language", "transcriptionLanguage": engine["fallback"], "transcriptionProvider": "Deepgram", "speechModel": "nova-3-general"}
+                                          if engine["fallback"] == "multi" else {"type": "language", "transcriptionLanguage": engine["fallback"]}))
+
+    resumed = broke = False
+    engine = {"base": "", "fallback": "multi", "at": 0.0}      # which special model is listening, and since when
 
     task = None        # the reply being prepared right now
     snap = None        # agent state from before that reply (to roll back if dropped)
@@ -241,17 +293,30 @@ async def ws(socket: WebSocket):
     quiet = None         # timer: the caller may be talking while speech-to-text returns nothing
     asked_again = 0
 
+    talking = 0.0        # when we last heard the caller in the middle of a sentence; 0 = they finished
+
+    async def say(text: str, preemptible=False):
+        await socket.send_text(json.dumps({"type": "text", "token": speech.for_voice(text), "last": True, "preemptible": preemptible}))
+
+    async def let_them_finish():
+        """Don't start a sentence while the caller is speaking: it would be cut off after one word."""
+        end = time.monotonic() + 3
+        while talking and time.monotonic() - talking < 1.2 and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+
     async def check_quiet(spoken: str):
         nonlocal asked_again
-        await asyncio.sleep(len(spoken) / 13 + QUIET_AFTER)     # about 13 characters a second when spoken
+        await asyncio.sleep(len(spoken) / 11 + QUIET_AFTER)     # about 11 characters a second when spoken
         asked_again += 1
         base = getattr(agent, "lang", "en").split("-")[0]
-        if base not in MULTI:                                   # this engine may be stuck: listen with the other one
+        if engine["base"]:
+            await old_engine("heard nothing")
+        elif base not in MULTI:                                   # this engine may be stuck: listen with the other one
             await socket.send_text(json.dumps({"type": "language", "transcriptionLanguage": "multi"}))
         text = phrase(STILL_THERE, agent)
         log(f"(heard nothing: asked the caller again) {text}")
         emit({"type": "agent", "text": text, "lang": getattr(agent, "lang", ""), "latency": None, "tools": []})
-        await socket.send_text(json.dumps({"type": "text", "token": text, "last": True}))
+        await say(text, preemptible=True)       # if the answer comes after all, it replaces this
         if asked_again < 2:
             wait_for_caller(text)
 
@@ -267,7 +332,7 @@ async def ws(socket: WebSocket):
     async def say_wait():
         await asyncio.sleep(WAIT_AFTER)
         log("(slow reply: asked the caller to wait)")
-        await socket.send_text(json.dumps({"type": "text", "token": phrase(ONE_MOMENT, agent), "last": True}))
+        await say(phrase(ONE_MOMENT, agent))
 
     async def answer(text: str):
         log_ = getattr(agent, "tool_log", [])
@@ -281,15 +346,18 @@ async def ws(socket: WebSocket):
         except Exception as e:           # every model failed: say so instead of going silent
             log(f"REPLY FAILED: {type(e).__name__}: {str(e)[:160]}")
             out = phrase(TROUBLE, agent)
+            if snap is not None and not getattr(agent, "acting", False):
+                agent.restore(snap)      # forget the half-finished turn, so the next one starts clean
         finally:
             waiting.cancel()
+        await let_them_finish()
         tools = ", ".join(log_[n0:])
         emit({"type": "agent", "text": out, "lang": getattr(agent, "lang", ""), "latency": round(time.monotonic() - t0, 1), "tools": log_[n0:]})
         for r in book.all():
             if (r[5] or "booked") == "booked" and r[3] not in before:
                 emit({"type": "booked", "name": r[0], "service": r[2], "start": str(r[3]), "lang": r[4]})
         log(f"AGENT ({time.monotonic()-t0:.1f}s) [{tools}]: {out}")
-        await socket.send_text(json.dumps({"type": "text", "token": out, "last": True}))
+        await say(out)
         if agent.ended:
             await socket.send_text(json.dumps({"type": "end"}))
         else:
@@ -325,15 +393,37 @@ async def ws(socket: WebSocket):
         except Exception:
             break
         if msg["type"] == "setup":
+            custom, sid = msg.get("customParameters") or {}, str(msg.get("callSid", ""))
+            view = str(custom.get("view", ""))
+            for k in [k for k, v in SAVED.items() if time.monotonic() - v[0] > 900]:
+                SAVED.pop(k)
+            _, old, old_view = SAVED.get(sid, (0, None, ""))
+            resumed = bool(custom.get("resume"))
+            if resumed and old:
+                log("--- same call, connected again ---")
+                agent, view = old, old_view
+                agent.on_language = switch
+                text = phrase(WELCOME_BACK, agent)
+                emit({"type": "agent", "text": text, "lang": agent.lang, "latency": None, "tools": []})
+                if agent.lang.split("-")[0] not in MULTI:
+                    engine["fallback"] = agent.lang
+                    await socket.send_text(json.dumps({"type": "language", "transcriptionLanguage": agent.lang}))
+                wait_for_caller(text)
+                continue
             log("--- call started ---")
-            view = str((msg.get("customParameters") or {}).get("view", ""))
             emit({"type": "start", "greeting": GREETING})
             agent = Agent(book, caller=msg.get("from", "unknown"), on_language=switch)
             if hasattr(agent, "live_call"):
                 agent.live_call = True
                 agent.on_tool = lambda n, a, r: log(f"   TOOL {n} {a.get('day', '')} {a.get('time', '')} -> "
                                                     + str({k: v for k, v in r.items() if k not in ("instruction", "free_slots_that_day")})[:170])
+            if sid:
+                SAVED[sid] = (time.monotonic(), agent, view)
+        elif msg["type"] == "prompt" and agent and msg.get("last") is False:
+            talking = time.monotonic()           # a piece of a sentence: the caller is speaking right now
+            wait_for_caller("")
         elif msg["type"] == "prompt" and agent:
+            talking, broke = 0.0, False
             log(f"CALLER [{msg.get('lang', '?')}]: {msg['voicePrompt']}")
             emit({"type": "caller", "text": msg["voicePrompt"], "lang": msg.get("lang", "")})
             stop_waiting()
@@ -341,6 +431,14 @@ async def ws(socket: WebSocket):
             await start(msg["voicePrompt"])
         elif msg["type"] == "error":
             log(f"TWILIO ERROR: {msg}")
+            broke = True
+            if engine["base"]:
+                if not re.search(r"time|connect|provider", str(msg.get("description", "")), re.I):      # refused, not just a bad moment
+                    OWN_MODEL.discard(engine["base"])
+                try:
+                    await old_engine("the special model failed")
+                except Exception:      # already closed: /relay-ended brings the call back
+                    pass
         elif msg["type"] == "interrupt" and agent:
             log(f"(caller interrupted after: {msg.get('utteranceUntilInterrupt', '')!r})")
             # Twilio already stopped the voice; remember only what the caller heard.
@@ -348,9 +446,12 @@ async def ws(socket: WebSocket):
             wait_for_caller("")
     if task and not task.done():
         task.cancel()
+        if snap is not None and agent and not getattr(agent, "acting", False):
+            agent.restore(snap)
     limiter.cancel()
     stop_waiting()
-    emit({"type": "end"})
+    if not broke:
+        emit({"type": "end"})
 
 
 @app.get("/bookings", response_class=HTMLResponse, dependencies=[Depends(owner_only)])
@@ -492,8 +593,17 @@ async def owner_live(socket: WebSocket):
                 _chat_add("owner", text)
                 log(f"FROM OWNER: {text!r}")
                 background(_answer_owner(text))
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         pass
     finally:
         OWNER_PAGES.discard(q)
         showing.cancel()
+
+
+@app.post("/call-quality/{view}")
+async def call_quality(view: str, request: Request):
+    """The call page tells us when the internet connection is poor, so a broken voice is not blamed on the code."""
+    name = (await request.body())[:60].decode("utf-8", "replace")
+    if view in WATCHERS and re.fullmatch(r"[a-z\-]{3,40}( ok)?", name):
+        log(f"   CONNECTION: {name}")
+    return Response(status_code=204)

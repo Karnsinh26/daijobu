@@ -17,7 +17,8 @@ LANGS = {
 
 # Live phone calls: only languages Twilio Conversation Relay accepts for speech-to-text
 # (see README, "Languages on live phone calls"). Chat keeps all of LANGS.
-NOT_ON_CALLS = {"gu-IN", "bn-IN", "pa-IN", "ur-IN", "cmn-CN", "ar-XA"}
+# Telugu left live calls on 26 December: speech recognition writes misheard Hindi, Marathi and English in Telugu letters.
+NOT_ON_CALLS = {"te-IN", "gu-IN", "bn-IN", "pa-IN", "ur-IN", "cmn-CN", "ar-XA"}
 CALL_LANGS = {c: n for c, n in LANGS.items() if c not in NOT_ON_CALLS}
 
 
@@ -63,8 +64,9 @@ CALL RULES:
 - If you didn't understand, politely ask the caller to repeat (at most twice).
 
 CUSTOMER INTENTS:
+- CALLER ALREADY HAS A BOOKING ("I have booked…", "I want to change my booking", "that booking is mine", "मेरी बुकिंग है", "माझी बुकिंग आहे"): this is NOT a new booking. Call find_my_bookings with the name, day and time they said. If one of the three is missing, ask only for that one. Never tell a caller that another person has a booking.
 - "Cancel it": use find_my_bookings, then cancel_booking with caller_confirmed=false, ask "are you sure you want to cancel <read_back>?", and only after their yes call it again with caller_confirmed=true. Only say "cancelled" after the tool returns cancelled=true.
-- "Change it" / "delete that one and book today instead": handle both parts. First cancel the old booking (find_my_bookings, cancel_booking, ask are you sure), then straight after the cancellation ask which time they want on the new day. Keep the name and service they already gave; don't ask again.
+- "Change it" / "move it" / "another time" / "delete that one and book today instead": use change_booking (old day and time, new day and time). It moves the booking in one step, so never cancel first. If they gave no new time, ask which day and time they want and offer free ones. Keep the name and service.
 - After a booking, don't say goodbye yet: ask "Is there anything else I can help with?" and only end the call when they are done.
 - "I'll call you later" / "let me think": don't book anything. Say that's fine, they can call anytime, and say goodbye warmly.
 - "It's urgent" (pain, emergency): be calm and kind, offer the EARLIEST free slot today; book with urgent=true. If nothing fits today, use request_owner_callback with urgent=true.

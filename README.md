@@ -28,6 +28,13 @@ Set the password with `python scripts/set_owner_password.py`, start the server a
 **Not connected yet: WhatsApp.** The customer messages are written and shown to the owner, but not sent. The sending and receiving code
 (`app/whatsapp.py`, `scripts/setup_whatsapp.py`) is written and unit-tested; it needs a WhatsApp sender registered with Meta, which is the next step.
 
+## Changing a booking on a later call
+
+A customer can call again and say "I booked 3:30 today, please change it". Daijobu finds the booking by phone number, or by **name + day + time**
+when there is no number (calls from the web page), reads back the old and the new time, and moves it in one step after a yes.
+Names match by sound, so "संजय Desai" finds "Sanjay Desai" (`app/names.py`). A name alone is never enough, and after three wrong tries she offers a callback:
+nobody can use her to find out who has an appointment.
+
 ## Languages on live phone calls
 
 Daijobu's brain (Gemini) is set up for 25 languages in chat. It is tested with 51 scripted conversations; the latest score is in `evals/results.md`.
@@ -36,13 +43,20 @@ We set each language to the engine in Twilio's own default table:
 
 | Speech-to-text | Languages |
 |---|---|
-| Google, `long` model | Marathi, Telugu, Kannada, Malayalam |
+| Google, `long` model | Marathi, Kannada, Malayalam |
 | Deepgram, `nova-3-general` | English (IN/US/UK), Hindi, Spanish (ES/US), French, German, Portuguese (BR), Russian, Japanese, Korean, Italian, Turkish, Indonesian, Dutch, Polish |
 | Deepgram, `nova-2-general` | Thai |
 
-**22 language settings on live calls (19 languages, some with regional variants).** Voices (text-to-speech) use Google.
+**21 language settings on live calls (18 languages, some with regional variants).** Voices (text-to-speech) use Google.
+
+Marathi, Kannada and Malayalam start on the engine in the table. Once the caller speaks one of them, Daijobu asks Twilio for Deepgram's
+newer single-language model during the call, and goes back by herself if Twilio refuses it or nothing is heard.
+
+If speech recognition breaks during a call, `/relay-ended` connects the same call again and she continues with everything she already knew.
 
 ### Not available on live calls yet
+
+Telugu works in chat only: on calls, misheard Hindi, Marathi and English were often written in Telugu letters.
 
 Twilio rejected these when we tested real calls (error 64101, "Invalid values for transcription settings"):
 

@@ -106,3 +106,121 @@ def test_call_of_23_dec_afternoon(tmp_path):
     assert "error" in asyncio.run(a._run_tool("request_owner_callback", {"reason": "services"}))
     hear("Switch to Englisch.")
     assert a.lang.startswith("en")
+
+
+def test_short_or_odd_language_codes_never_break_the_call(tmp_path):
+    """26 Dec, 11:40: the model sent "mr" instead of "mr-IN" and every later reply failed."""
+    import asyncio
+    from app.agent import full_code
+    from app.prompt import LANGS
+    from tests.test_never_silent import make
+    for code, name in LANGS.items():
+        base = code.split("-")[0]
+        for v in (code, code.lower(), base, name, name.split(" (")[0]):
+            assert full_code(v) and full_code(v).split("-")[0] == base, (v, full_code(v))
+    for live in (True, False):
+        for v in ("mr", "hi", "Marathi", "xx", "", None, "klingon"):
+            a, _ = make(tmp_path, {})
+            a.live_call, a.lang, a.last_user = live, "mr-IN", "I want to talk in Marathi"
+            asyncio.run(a._run_tool("switch_language", {"code": v}))
+            assert a.lang in LANGS
+            a.lang = v
+            assert a.lang in LANGS and a._live_config()
+
+
+def test_a_failed_reply_does_not_poison_the_next(monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from app import server
+    restored = []
+
+    class Once:
+        def __init__(self, *a, **k): self.lang, self.ended, self.tool_log, self.acting, self.n = "mr-IN", False, [], False, 0
+        def snapshot(self): return "before"
+        def restore(self, s): restored.append(s)
+        async def reply(self, t):
+            self.n += 1
+            if self.n == 1: raise KeyError("mr")
+            return "नमस्कार"
+    monkeypatch.setattr(server, "Agent", Once)
+    with TestClient(server.app).websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "setup", "from": "x"}))
+        for want in (server.TROUBLE["mr"], "नमस्कार"):
+            ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "हॅलो"}))
+            assert json.loads(ws.receive_text())["token"] == want
+    assert restored == ["before"]
+
+
+def test_spanish_sentence_in_a_marathi_call_is_not_spanish(tmp_path):
+    """26 Dec, 12:07"""
+    import asyncio
+    from tests.test_never_silent import make
+
+    def caller(*used):
+        a, _ = make(tmp_path, {})
+        a.live_call, a.turn, a.lang = True, 1, used[-1]
+        a.langs_used |= set(used)
+
+        def hear(t):
+            a.turn += 1
+            a.last_user = t
+            return asyncio.run(a._hear(t))
+        return a, hear
+    a, hear = caller("hi-IN")
+    assert "Marathi or English" in hear("Muchas buenas, a ti me habla, Wendy.") and a.lang == "hi-IN"
+    hear("I want to speak in मराठी.")
+    assert a.lang == "mr-IN"
+    hear("The new 1.")
+    assert a.lang == "mr-IN"
+    hear("Quiero hablar en español, por favor.")                    # asked by name: at once
+    assert a.lang == "es-ES"
+    a, hear = caller("hi-IN")
+    hear("Buenos días, le llamo porque tengo una pregunta.")
+    assert a.lang == "hi-IN"
+    hear("Quisiera una revisión dental a las once de la mañana.")   # two turns: a real Spanish caller
+    assert a.lang == "es-ES"
+    a, hear = caller("en-IN")
+    hear("Buenos días, quisiera pedir una cita para mañana.")       # no Hindi in this call: at once, as before
+    assert a.lang == "es-ES"
+
+
+def test_own_model_for_marathi_and_the_way_back(monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from app import server
+
+    class Marathi:
+        def __init__(self, *a, on_language=None, **k): self.lang, self.ended, self.tool_log, self.acting, self.go = "en-IN", False, [], False, on_language
+        def snapshot(self): return None
+        def restore(self, s): pass
+        async def reply(self, t):
+            if t == "मराठी":
+                self.lang = "mr-IN"
+                await self.go("mr-IN")
+            return "ठीक आहे."
+    monkeypatch.setattr(server, "Agent", Marathi)
+    monkeypatch.setattr(server, "OWN_MODEL", {"mr", "te"})
+    with TestClient(server.app).websocket_connect("/ws") as ws:
+        get = lambda: json.loads(ws.receive_text())
+        ws.send_text(json.dumps({"type": "setup", "from": "x"}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "मराठी"}))
+        assert get() == {"type": "language", "ttsLanguage": "mr-IN", "transcriptionLanguage": "multi"}
+        own = get()
+        assert own["transcriptionLanguage"] == "mr-IN" and own["speechModel"] == "nova-3-general"
+        assert get()["token"] == "ठीक आहे."
+        ws.send_text(json.dumps({"type": "error", "description": "Invalid speechModel"}))
+        assert get()["transcriptionLanguage"] == "multi" and server.OWN_MODEL == {"te"}
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "मराठी"}))
+        assert get()["ttsLanguage"] == "mr-IN"
+        assert get()["token"] == "ठीक आहे."                         # not tried again
+
+
+def test_language_named_in_devanagari(tmp_path):
+    """The Marathi engine writes every word in Devanagari, language names too."""
+    import asyncio
+    from tests.test_never_silent import make
+    for text, want in (("मला स्पॅनिशमध्ये बोलायचं आहे", "es"), ("मला इंग्रजीत बोलायचं आहे", "en"), ("मला हिंदीत बोलायचं आहे", "hi"), ("जपानी भाषेत बोला", "ja")):
+        a, _ = make(tmp_path, {})
+        a.live_call, a.lang, a.last_user = True, "mr-IN", text
+        asyncio.run(a._hear(text))
+        assert a.lang.split("-")[0] == want

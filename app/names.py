@@ -1,0 +1,53 @@
+"""Is this the same person? "संजय Desai", "Sanjay Desai" and "Sanjay" sound the same, but are spelled differently."""
+from __future__ import annotations
+import re, unicodedata
+from difflib import SequenceMatcher
+
+from .speech import to_devanagari
+
+_DEVA = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलळवशषसह", "k k g g n c c j j n t t d d n t t d d n p p b b m y r l l v s s s h".split()))
+_TITLES = {"mr", "mrs", "ms", "miss", "dr", "shri", "smt", "ji", "जी", "श्री", "श्रीमती", "डॉ"}
+
+
+def _sound(word: str) -> str:
+    """The consonants of a name, the part speech recognition gets right: संजय and Sanjay are both "snjy"."""
+    if re.search("[\u0900-\u097F]", word):
+        s = "".join("n" if c in "ंँ" else "r" if c == "ृ" else _DEVA.get(c, "") for c in unicodedata.normalize("NFD", word))
+    else:
+        w = "".join(c for c in unicodedata.normalize("NFD", word.lower()) if not unicodedata.combining(c))
+        if not re.fullmatch(r"[a-z'\-]+", w):
+            return w                       # another script: compare as written
+        w = re.sub(r"ph", "f", w.replace("ch", "C").replace("sh", "s").replace("x", "ks"))
+        w = re.sub(r"(?<=[bdgjkptCc])h", "", w)
+        w = w.translate(str.maketrans({"c": "k", "q": "k", "w": "v", "z": "j", "f": "p", "C": "c"}))
+        s = re.sub(r"[^b-df-hj-np-tv-z]", "", w)
+    s = re.sub(r"m(?=[pb])", "n", s)
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+def _words(name: str) -> list[str]:
+    return [w for w in re.findall(r"[^\s.,]+", to_devanagari(name or "").lower()) if w not in _TITLES]
+
+
+def _fits(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    x, y = _sound(a), _sound(b)
+    return len(x) > 1 and len(y) > 1 and (x == y or (min(len(x), len(y)) > 2 and SequenceMatcher(None, x, y).ratio() >= .8))
+
+
+def was_said(name: str, texts: list[str]) -> bool:
+    """Did the caller say at least one word of this name? True when the sound can't be compared (other scripts, very short names)."""
+    words = [w for w in _words(name) if len(_sound(w)) > 1 and re.fullmatch(r"[a-z\u00c0-\u024f\u0900-\u097f'\-]+", w)]
+    heard = _words(re.sub(r"[?!।;:]", " ", " ".join(texts)))
+    if not words or not all(re.search(r"[a-z\u00c0-\u024f\u0900-\u097f]", w) for w in heard if not w.isdigit()):
+        return True
+    return any(_fits(w, h) for w in words for h in heard)
+
+
+def same_person(said: str, booked: str) -> bool:
+    """Every word the caller said must fit a word of the booked name. A first name alone is enough here,
+    because callers must also know the day and the time of the booking."""
+    said, booked = _words(said), _words(booked)
+
+    return bool(said and booked) and all(any(_fits(a, b) for b in booked) for a in said)

@@ -12,6 +12,7 @@ def live(tmp_path, *calls):
     """An agent whose 'model' only makes these tool calls; any extra model request fails the test."""
     a, _ = make(tmp_path, {})
     a.live_call, a.lang = True, "hi-IN"
+    a.user_texts.append("मेरा नाम रूपाली है")
     queue = list(calls)
 
     async def gen():
@@ -55,7 +56,7 @@ def test_names_in_other_letters():
     assert speech.to_devanagari("Hello रूपाली, 5:30") == "Hello रूपाली, 5:30"
 
 
-def test_one_telugu_answer_is_hindi_but_two_are_not(tmp_path):
+def test_telugu_letters_are_always_misheard_hindi_now(tmp_path):
     a, _ = make(tmp_path, {})
     a.live_call, a.lang, heard = True, "hi-IN", []
 
@@ -65,7 +66,7 @@ def test_one_telugu_answer_is_hindi_but_two_are_not(tmp_path):
     a._generate = gen
     asyncio.run(a.reply("రూపాలి గంగుళ్ళి"))
     asyncio.run(a.reply("నాకు అపాయింట్మెంట్ కావాలి"))
-    assert heard[0].startswith("रूपाली") and speech.has_other_indic(heard[1])
+    assert heard[0].startswith("रूपाली") and not speech.has_other_indic(heard[1])       # Telugu left live calls on 26 December
 
 
 def test_sentences_in_three_languages():
@@ -110,3 +111,23 @@ def test_an_english_reply_needs_one_request(tmp_path):
             return NS(candidates=[NS(content=types.Content(role="model", parts=[types.Part(text=says)]))])
         a._generate = gen
         assert asyncio.run(a.reply("ok")) == says and len(n) == 1
+
+
+def test_cancel_is_asked_once(tmp_path):
+    from app.booking import parse_day, parse_time
+    for first_yes, gone in (("हो.", True), ("नको.", False), ("हो पण थांबा.", False)):
+        a, _ = make(tmp_path / first_yes, {}) if (tmp_path / first_yes).mkdir() is None else None
+        a.live_call, a.lang = True, "mr-IN"
+        a.book.book("Sanjay", a.caller, "Dental check-up", parse_day(DAY), parse_time("15:30"), "mr-IN")
+        a.turn, a.last_user = 1, "माझी बुकिंग रद्द करा."
+        c = {"name": "Sanjay", "day": DAY, "time": "15:30"}
+        assert not asyncio.run(a._run_tool("cancel_booking", dict(c)))["cancelled"] and "रद्द करू का" in a.quick
+        a.said.append((1, a.quick)); a.pending = None         # also when the question came from the model itself
+        a.turn, a.last_user = 2, first_yes
+        assert asyncio.run(a._run_tool("cancel_booking", dict(c)))["cancelled"] is gone
+
+
+def test_live_prompt_has_no_language_tool(tmp_path):
+    a, _ = make(tmp_path, {})
+    a.live_call = True
+    assert "switch_language" not in a._live_config().system_instruction and "LIVE CALL" in a._live_config().system_instruction

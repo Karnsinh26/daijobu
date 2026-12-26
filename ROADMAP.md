@@ -4,7 +4,7 @@ Tick `[x]` when a feature is built **and** tested.
 
 ## ✅ Done
 - [x] Gemini agent with tool calling (check slots, book, end call)
-- [x] 25 languages in chat, 19 on live calls (dropped Tamil and Vietnamese: not reliable enough), auto-switch mid-call (tested in text)
+- [x] 25 languages in chat, 18 on live calls (dropped Tamil, Vietnamese and Telugu: not reliable enough), auto-switch mid-call (tested in text)
 - [x] SQLite bookings that survive restarts
 - [x] Caller changes mind mid-call → agent re-checks availability
 - [x] Owner availability: leave / holiday / emergency blocks slots

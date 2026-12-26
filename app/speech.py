@@ -14,19 +14,32 @@ SERVICE = {"hi": {"Dental check-up": "डेंटल चेक-अप", "Teeth 
                   "Filling": "फिलिंग", "Follow-up visit": "फॉलो-अप"},
            "mr": {"Dental check-up": "डेंटल चेक-अप", "Teeth cleaning": "दातांची स्वच्छता", "Tooth pain / emergency": "दातदुखीची तपासणी",
                   "Filling": "फिलिंग", "Follow-up visit": "फॉलो-अप"}}
-NEAR = {"en": ("today, ", "tomorrow, "), "hi": ("आज, ", "कल, "), "mr": ("आज, ", "उद्या, ")}
+NEAR = {"en": ("today", "tomorrow"), "hi": ("आज", "कल"), "mr": ("आज", "उद्या")}
+
+
+def clock(lang: str, t: time) -> str:
+    if lang == "en":
+        return f"{t:%-I:%M %p}"
+    part = 0 if t.hour < 12 else 1 if t.hour < 16 else 2
+    h = f"{t.hour % 12 or 12}" + (f":{t:%M}" if t.minute else "")
+    return f"{('सुबह', 'दोपहर', 'शाम')[part]} {h} बजे" if lang == "hi" else f"{('सकाळी', 'दुपारी', 'संध्याकाळी')[part]} {h} वाजता"
+
+
+def day_name(lang: str, d: date) -> str:
+    """Short, without commas: every comma is a stop in the voice. "today 26 December", "Monday 28 December"."""
+    away = (d - datetime.now(TZ).date()).days
+    first = NEAR[lang][away] if away in (0, 1) else f"{d:%A}" if lang == "en" else DAYS[lang][d.weekday()]
+    return f"{first} {d.day} " + (f"{d:%B}" if lang == "en" else f"{MONTHS[lang][d.month - 1]} " + ("को" if lang == "hi" else "रोजी"))
 
 
 def when(lang: str, d: date, t: time) -> str:
-    today = datetime.now(TZ).date()
-    near = NEAR[lang][0] if d == today else NEAR[lang][1] if d == today + timedelta(days=1) else ""
-    if lang == "en":
-        return f"{near}{d:%A %-d %B} at {t:%-I:%M %p}"
-    part = 0 if t.hour < 12 else 1 if t.hour < 16 else 2
-    clock = f"{t.hour % 12 or 12}" + (f":{t:%M}" if t.minute else "")
-    if lang == "hi":
-        return f"{near}{DAYS['hi'][d.weekday()]} {d.day} {MONTHS['hi'][d.month - 1]} को {('सुबह', 'दोपहर', 'शाम')[part]} {clock} बजे"
-    return f"{near}{DAYS['mr'][d.weekday()]} {d.day} {MONTHS['mr'][d.month - 1]} रोजी {('सकाळी', 'दुपारी', 'संध्याकाळी')[part]} {clock} वाजता"
+    return day_name(lang, d) + (" at " if lang == "en" else " ") + clock(lang, t)
+
+
+def for_voice(text: str) -> str:
+    """The text as we send it to the voice; the page keeps the original. The Hindi full stop "।" is not a sentence end
+    for every voice system, so sentences ran into each other. Line breaks and double spaces also cause odd stops."""
+    return re.sub(r"\s+", " ", re.sub(r"\s*[।॥]\s*", ". ", text)).strip()
 
 
 def read_back(code: str, name: str, service: str, d: date, t: time, cancelled=False) -> str | None:
@@ -51,6 +64,123 @@ def booked(code: str, name: str, service: str, d: date, t: time) -> str | None:
     if lang == "mr":
         return f"झालं, {name}. {s} ची बुकिंग {w} नक्की झाली आहे. आणखी काही मदत हवी आहे का?"
     return f"All done, {name}. Your {s} is booked for {w}. Is there anything else I can help you with?"
+
+
+def ask_cancel(code: str, service: str, d: date, t: time) -> str | None:
+    lang = code.split("-")[0]
+    if lang not in NEAR:
+        return None
+    w, s = when(lang, d, t), SERVICE.get(lang, {}).get(service, service[:1].lower() + service[1:])
+    if lang == "hi":
+        return f"{s} की बुकिंग, {w}। क्या मैं इसे रद्द कर दूँ?"
+    if lang == "mr":
+        return f"{s} ची बुकिंग, {w}. ही रद्द करू का?"
+    return f"Your {s}, {w}. Shall I cancel it?"
+
+
+def ask_change(code: str, service: str, old: tuple, new: tuple) -> str | None:
+    lang = code.split("-")[0]
+    if lang not in NEAR:
+        return None
+    s, same = SERVICE.get(lang, {}).get(service, service[:1].lower() + service[1:]), old[0] == new[0]
+    a, b = when(lang, *old), clock(lang, new[1]) if same else when(lang, *new)       # say the day once if it doesn't change
+    if lang == "hi":
+        return f"आपकी {s} की बुकिंग {a} की है। क्या मैं इसे {b} कर दूँ?"
+    if lang == "mr":
+        return f"तुमची {s} ची बुकिंग {a} आहे. ती {b} करू का?"
+    return f"Your {s} is {a}. Shall I move it to {b}?"
+
+
+def changed(code: str, service: str, d: date, t: time) -> str | None:
+    lang = code.split("-")[0]
+    if lang not in NEAR:
+        return None
+    w, s = when(lang, d, t), SERVICE.get(lang, {}).get(service, service[:1].lower() + service[1:])
+    if lang == "hi":
+        return f"हो गया। आपकी {s} की बुकिंग अब {w} की है। क्या मैं और कोई मदद कर सकती हूँ?"
+    if lang == "mr":
+        return f"झालं. तुमची {s} ची बुकिंग आता {w} आहे. आणखी काही मदत हवी आहे का?"
+    return f"Done. Your {s} is now {w}. Is there anything else I can help you with?"
+
+
+def ask_details(code: str, missing: list[str]) -> str | None:
+    """Asked instead of any hint about whether a booking exists."""
+    lang = code.split("-")[0]
+    if lang not in NEAR:
+        return None
+    word = {"en": {}, "hi": {"name": "नाम", "day": "दिन", "time": "समय"}, "mr": {"name": "नाव", "day": "दिवस", "time": "वेळ"}}[lang]
+    w = [word.get(m, m) for m in missing]
+    both = {"en": " and ", "hi": " और ", "mr": " आणि "}[lang]
+    w = both.join([", ".join(w[:-1]), w[-1]]) if len(w) > 1 else w[0]
+    if lang == "hi":
+        return f"मैं सिर्फ़ आपकी अपनी बुकिंग देख सकती हूँ। कृपया अपनी बुकिंग का {w} बताइए।"
+    if lang == "mr":
+        return f"मी फक्त तुमची स्वतःची बुकिंग पाहू शकते. कृपया तुमच्या बुकिंगची माहिती सांगा: {w}."
+    return f"I can only look up your own booking. Please tell me the {w} of your booking."
+
+
+NOT_CAUGHT = {"en": "Sorry, I didn't catch that. Could you say it again?", "hi": "माफ़ कीजिए, मैं समझ नहीं पाई। क्या आप फिर से बोलेंगे?",
+              "mr": "माफ करा, मला ते नीट समजलं नाही. पुन्हा सांगाल का?", "es": "Perdone, no le he entendido. ¿Puede repetirlo?",
+              "fr": "Pardon, je n'ai pas compris. Pouvez-vous répéter ?", "de": "Entschuldigung, das habe ich nicht verstanden. Können Sie das wiederholen?",
+              "ja": "申し訳ありません、聞き取れませんでした。もう一度お願いできますか？"}
+
+
+def not_caught(code: str) -> str:
+    return NOT_CAUGHT.get(code.split("-")[0], NOT_CAUGHT["en"])
+
+
+# ---- the end of the call
+ANYTHING_ELSE = re.compile(r"anything else[^.?!]*\?\s*$|(?:और कोई|कोई और|और कुछ|कुछ और)[^।?!]*\?\s*$|(?:आणखी|अजून) (?:काही|कोणती)[^.?!]*\?\s*$", re.I)
+_ONLY_BYE = re.compile(r"(?:\b(?:no|nope|nothing|else|that'?s all|that is all|it|ok|okay|thanks?|thank you|so much|very much|bye|goodbye)\b|धन्यवाद|शुक्रिया|थँक्स?|थैंक्स?|थँक्यू|थैंक्यू|यू|"
+                       r"नहीं|नही|नाही|नको|काही|कुछ|और|आणखी|बस|राहू\s?दे|राहुदे|रहने दो|ठीक है|ठीक आहे|बाय|जी|[\s.,!।?'’-])+", re.I)
+GOODBYE = {"en": "You're welcome. Have a lovely day, goodbye!", "hi": "आपका स्वागत है। आपका दिन शुभ हो, नमस्ते!",
+           "mr": "काही हरकत नाही. काळजी घ्या, तुमचा दिवस शुभ जावो!"}
+
+
+def goodbye(code: str, text: str) -> str | None:
+    """Our goodbye, but only when the caller said nothing except "no / thanks / bye"."""
+    done = re.search(r"\b(?:no|nope|nothing|thanks?|thank you|bye|goodbye|that'?s all)\b|धन्यवाद|शुक्रिया|थँक|थैंक|नहीं|नही|नाही|नको|बस|राहू\s?दे|राहुदे|रहने दो|बाय", text, re.I)
+    return GOODBYE.get(code.split("-")[0]) if done and _ONLY_BYE.fullmatch(text.strip()) else None
+
+
+# ---- half and quarter hours that are one word: "साडेतीन" (3:30) was answered with "2 or 2:30" on 26 December
+_NUM = {"एक": 1, "दोन": 2, "दो": 2, "तीन": 3, "चार": 4, "पाच": 5, "पांच": 5, "पाँच": 5, "सहा": 6, "छह": 6, "छः": 6, "छे": 6, "सात": 7, "आठ": 8, "नऊ": 9, "नौ": 9,
+        "दहा": 10, "दस": 10, "अकरा": 11, "ग्यारह": 11, "बारा": 12, "बारह": 12}
+_DE = {"eins": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12}
+_NL = {"een": 1, "één": 1, "twee": 2, "drie": 3, "vier": 4, "vijf": 5, "zes": 6, "zeven": 7, "acht": 8, "negen": 9, "tien": 10, "elf": 11, "twaalf": 12}
+
+
+def _alt(words) -> str:
+    return "|".join(sorted(words, key=len, reverse=True)) + r"|1[0-2]|[1-9]"
+
+
+_END = r"(?![\w\u0900-\u097F])"
+_START = r"(?<![\w\u0900-\u097F])"
+_INDIC = re.compile(unicodedata.normalize("NFC", rf"{_START}(साडे|साड़े|साढे|साढ़े|सव्वा|सवा|पावणे|पाऊणे|पौने)\s*({_alt(_NUM)}){_END}|{_START}(दीड|डेढ|डेढ़|अडीच|ढाई){_END}"))
+_HALB = {"de": (re.compile(rf"\bhalb\s+({_alt(_DE)})\b", re.I), _DE), "nl": (re.compile(rf"\bhalf\s+({_alt(_NL)})\b", re.I), _NL)}
+
+
+def odd_time(code: str, text: str) -> bool:
+    """A time that is not on the hour or half hour: "1:15", "सव्वा एक". The clinic has no such slots."""
+    return bool(re.search(r"(?<!\d)\d{1,2}[:.](?!00|30)[0-5]\d(?!\d)|= \d+:(?:15|45)", f"{text} {half_times(code, text)}"))
+
+
+def half_times(code: str, text: str) -> str:
+    """A note for the model with the exact clock time of each such word."""
+    text, found, lang = unicodedata.normalize("NFC", text), [], code.split("-")[0]
+    for m in _INDIC.finditer(text):
+        if m[3]:
+            t = "2:30" if m[3] in ("अडीच", "ढाई") else "1:30"
+        else:
+            n = _NUM.get(m[2]) or int(m[2])
+            t = f"{n}:30" if m[1].startswith("सा") else f"{n}:15" if m[1].startswith("स") else f"{(n - 2) % 12 + 1}:45"
+        found.append(f"{m[0]} = {t}")
+    if lang in _HALB:
+        rx, num = _HALB[lang]
+        for m in rx.finditer(text):
+            n = num.get(m[1].lower()) or int(m[1])
+            found.append(f"{m[0]} = {(n - 2) % 12 + 1}:30")
+    return f"(system: exact times in what they said: {'; '.join(found)}. Answer about every time the caller named.)" if found else ""
 
 
 # ---- one voice, one script

@@ -48,6 +48,12 @@ class AppointmentBook:
         """Name of the national/public holiday in the business's country, if any."""
         return self.holidays.get(day)
 
+    @staticmethod
+    def all_slots(day: date) -> list[time]:
+        """Every slot of an open day, free or not."""
+        n = (CLOSE.hour * 60 + CLOSE.minute - OPEN.hour * 60 - OPEN.minute) // SLOT_MINUTES
+        return [(datetime.combine(day, OPEN) + timedelta(minutes=SLOT_MINUTES * i)).time() for i in range(n)]
+
     def slots_for(self, day: date, now: datetime | None = None) -> list[time]:
         if day.weekday() in CLOSED_DAYS or self.holiday(day):
             return []
@@ -142,6 +148,14 @@ class AppointmentBook:
         cur = self.db.execute("UPDATE appts SET start=? WHERE start=? AND status='booked'", (new.isoformat(), old_start))
         self.db.commit()
         return cur.rowcount == 1
+
+    def change(self, old_start: str, new: datetime) -> bool:
+        """The customer moves their own booking."""
+        row = self.db.execute("SELECT name, phone, service, lang FROM appts WHERE start=? AND status='booked'", (old_start,)).fetchone()
+        if not row or not self.move(old_start, new):
+            return False
+        self._event("changed", **dict(zip(["name", "phone", "service", "lang"], row)), old=old_start, start=new.isoformat())
+        return True
 
     def _day_range(self, day: date):
         a = datetime.combine(day, time(0, 0), TZ)

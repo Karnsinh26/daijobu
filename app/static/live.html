@@ -196,7 +196,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <div class="flex flex-col gap-gutter-sm">
           <h1 class="font-display text-display-lg-mobile md:text-display-lg text-on-surface" data-design-text-token="display-lg">Daijobu</h1>
           <p class="font-body text-body-md text-on-surface-variant max-w-xs text-pretty" data-design-text-token="body-md">
-            She answers the clinic phone in 19 languages, switches mid-call, and books appointments. Speak to her now.
+            She answers the clinic phone in 18 languages, switches mid-call, and books appointments. Speak to her now.
           </p>
         </div>
 
@@ -228,7 +228,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <!-- 30 Language Chips -->
         <div class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
           <div class="flex items-center justify-between gap-gutter-sm">
-            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">19 languages on live calls</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="mono-sm">18 languages on live calls</span>
             <button id="btn-toggle-langs" type="button" class="font-label text-label-sm text-primary hover:underline">Show all 20</button>
           </div>
           <div id="lang-chips-grid" class="flex flex-wrap gap-gutter-xs"></div>
@@ -322,7 +322,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     const LANGUAGES = [
       ['en','English','English'],['hi','Hindi','हिन्दी'],['mr','Marathi','मराठी'],['es','Spanish','Español'],
       ['ja','Japanese','日本語'],['fr','French','Français'],['de','German','Deutsch'],
-      ['te','Telugu','తెలుగు'],['kn','Kannada','ಕನ್ನಡ'],['ml','Malayalam','മലയാളം'],['pt','Portuguese','Português'],
+      ['kn','Kannada','ಕನ್ನಡ'],['ml','Malayalam','മലയാളം'],['pt','Portuguese','Português'],
       ['ru','Russian','Русский'],['ko','Korean','한국어'],['it','Italian','Italiano'],['tr','Turkish','Türkçe'],
       ['id','Indonesian','Bahasa'],['th','Thai','ไทย'],['nl','Dutch','Nederlands'],['pl','Polish','Polski']
     ].map(([id,name,native]) => ({id,name,native}));
@@ -523,6 +523,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           t0 = Date.now(); label.textContent = 'End call'; setLang('en'); setOrb('speaking');
           tick = setInterval(() => { timerLine.textContent = `${fmt(now())} / ${fmt(MAX)}`; drawBlocks(); }, 250);
         });
+        const quality = n => fetch('/call-quality/' + VIEW, {method: 'POST', body: n}).catch(() => {});
+        call.on('warning', n => quality(n)); call.on('warning-cleared', n => quality(n + ' ok'));
         call.on('disconnect', reset); call.on('cancel', reset);
         call.on('error', e => { statusLine.textContent = 'Error: ' + e.message; reset(); });
       } catch (e) { statusLine.textContent = 'Error: ' + e.message; label.textContent = 'Start call'; call = null; }

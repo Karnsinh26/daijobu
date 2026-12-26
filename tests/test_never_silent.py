@@ -1,5 +1,5 @@
 """A live caller is never left in silence when Gemini is busy or out of free quota."""
-import asyncio, json, os
+import re, asyncio, json, os
 os.environ.setdefault("GEMINI_API_KEY", "test")
 from types import SimpleNamespace as NS
 from fastapi.testclient import TestClient
@@ -51,8 +51,8 @@ def test_caller_hears_something_when_everything_fails(monkeypatch):
     with TestClient(server.app).websocket_connect("/ws") as ws:
         ws.send_text(json.dumps({"type": "setup", "from": "+1"}))
         ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "hello"}))
-        assert json.loads(ws.receive_text())["token"] == server.ONE_MOMENT["hi"]
-        assert json.loads(ws.receive_text())["token"] == server.TROUBLE["hi"]
+        assert json.loads(ws.receive_text())["token"] == server.speech.for_voice(server.ONE_MOMENT["hi"])
+        assert json.loads(ws.receive_text())["token"] == server.speech.for_voice(server.TROUBLE["hi"])
 
 
 class Quick(Broken):
@@ -66,7 +66,7 @@ def test_daijobu_asks_again_when_nothing_is_heard(monkeypatch):
         ws.send_text(json.dumps({"type": "setup", "from": "+1"}))
         ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "hello"}))
         assert json.loads(ws.receive_text())["token"] == "Which day?"
-        assert json.loads(ws.receive_text())["token"] == server.STILL_THERE["hi"]
+        assert json.loads(ws.receive_text())["token"] == server.speech.for_voice(server.STILL_THERE["hi"])
 
 
 def test_free_times_list_only_free_slots(tmp_path):
@@ -74,7 +74,7 @@ def test_free_times_list_only_free_slots(tmp_path):
     from app.booking import parse_day, parse_time
     a, _ = make(tmp_path, {})
     a.book.book("X", "+1", "Dental check-up", parse_day(DAY), parse_time("14:00"), "en-IN")
-    row = next(r for r in a._free_times().splitlines() if DAY in r)
+    row = next(r for r in re.sub(r'\. TAKEN:.*', '', a._free_times()).splitlines() if DAY in r)
     assert "13:30 (1:30 PM), 14:30" in row and "14:00" not in row
 
 
@@ -113,3 +113,27 @@ def test_a_missing_model_is_skipped_for_a_while(monkeypatch):
     gone = ag.models_now()[-1]
     ag.Agent._model_trouble(gone, RuntimeError("404 NOT_FOUND"))
     assert gone not in ag.models_now() and ag.models_now()
+
+
+def test_never_talks_over_the_caller(monkeypatch):
+    """26 Dec, 11:58: "I didn't hear anything" was said while the caller was answering."""
+    import time as t
+
+    class Reply:
+        def __init__(self, *a, **k): self.lang, self.ended, self.tool_log, self.acting = "hi-IN", False, [], False
+        def snapshot(self): return None
+        def restore(self, s): pass
+        async def reply(self, x): return f"आपने कहा {x}। ठीक है?"
+    monkeypatch.setattr(server, "Agent", Reply)
+    monkeypatch.setattr(server, "QUIET_AFTER", 0.5)
+    with TestClient(server.app).websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "setup", "from": "x"}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "हां", "last": True}))
+        assert json.loads(ws.receive_text())["token"] == "आपने कहा हां. ठीक है?"       # "।" becomes a normal full stop for the voice
+        for _ in range(8):                                                            # speaking for 2.4 s: longer than the quiet time
+            t.sleep(.3)
+            ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "बुक कर", "last": False}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "बुक कर दीजिए", "last": True}))
+        assert json.loads(ws.receive_text())["token"].startswith("आपने कहा बुक कर दीजिए")   # and nothing in between
+        m = json.loads(ws.receive_text())                                             # now real silence
+        assert m["token"] == server.speech.for_voice(server.STILL_THERE["hi"]) and m["preemptible"] is True
