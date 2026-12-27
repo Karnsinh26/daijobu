@@ -132,8 +132,16 @@ OWNER_WORDS = re.compile(r"\b(owner|doctor|dentist|manager|human|person|someone|
 SPEAK_IN = re.compile(r"\b(?:talk|speak)(?:ing)?\s+in\s+(?!a\b|the\b|an\b|detail|private|person|future)\w+", re.I)
 
 # The caller's answer starts with a clear yes ("हां, साढ़े बारह चलेगा") and takes nothing back
-SAID_YES = re.compile(r"^\W*(yes|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|चालेल|चलेगा)(?![\w\u0900-\u097F])", re.I)
-BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako)\b|नहीं|नही|लेकिन|मगर|रुक|बदल|नाही|नको|पण|थांब", re.I)
+SAID_YES = re.compile(r"^\W*(?:(?:yes|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|चालेल|चलेगा|"
+                      r"s[ií]|sì|claro|correcto|exacto|vale|oui|d'accord|exact|ja|genau|stimmt|richtig|да|верно|конечно|sim|certo|isso|esatto|giusto|evet|tamam|doğru|ya|benar|betul|klopt|tak|zgadza)"
+                      r"(?![\w\u0900-\u0963\u0966-\u097F])|对|對|是的|好的|可以|没错|沒錯|确认|確認|はい|ええ|そうです|네|예|맞|좋아|ใช่|ถูกต้อง|ಹೌದು|ಸರಿ|അതെ|ശരി)", re.I)
+BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako|pero|cambi\w*|non|mais|nein|nicht|aber|нет|не|но|não|mas|ma|hayır|ama|değil|tidak|bukan|tapi|nee|niet|maar|nie|ale)\b|"
+                    r"नहीं|नही|लेकिन|मगर|रुक|बदल|नाही|नको|पण|थांब|不是|不对|不對|但|等|いいえ|違|でも|ちょっと|아니|하지만|잠깐|ไม่|แต่|ಇಲ್ಲ|ಆದರೆ|ഇല്ല|പക്ഷേ", re.I)
+
+# "11 बजे", "11点", "11時", "11 Uhr", "11h", "at 11": a full hour said without ":00"
+FULL_HOUR = re.compile(r"(?<![\d:.])(\d{1,2})(?=\s*(?:बजे|वाजता|वाजे|時(?!間|\d|半)|点(?!\d|半)|點(?!\d|半)|시(?!간|\s*\d|\s*반)|uhr\b|uur\b|h\b(?!\s*\d)|o'clock|[ap]\.?m\b|ಗಂಟೆ|മണി|น\.))"
+                       r"|\b(?:at|alle|às|as|a las|um|om|saat|pukul|jam|o|в)\s+(\d{1,2})(?![\d:.]*\d|\s*(?:h\b|uhr|uur|[ap]\.?m\b|o'clock))", re.I)
+TWO_TIMES = re.compile(r"\d{1,2}(?:[:.]\d{2})?\s*(?:,|or|या|किंवा|o|u|ou|oder|или|e|of|lub|veya|atau|或|还是|か|または|또는|หรือ|ಅಥವಾ|അല്ലെങ്കിൽ)\s*(?:a las |às |à |um |om |alle )?\d{1,2}(?=\s*(?:बजे|वाजता|[:.]\d{2}|時|点|點|시|uhr|uur|h\b|[ap]\.?m|\W*$))", re.I)
 
 CANCEL_WORDS = re.compile(r"cancel|delete|remove|won'?t come|can'?t (come|make)|not coming|हटा|डिलीट|नहीं आ (?:सक|पा)|नहीं आऊं|काढून|येऊ शकत नाही|येणार नाही|कॅन्सल|कैंसिल|रद्द|कैंसल|कॅन्सल|anular|annul|stornier|キャンセル", re.I)
 # What a real caller of a clinic talks about, in the languages written with Latin letters. Misheard Hindi has none of it.
@@ -146,7 +154,7 @@ SAYS_TAKEN = re.compile(r"(not|isn'?t|no longer) (available|free)|unavailable|al
 
 # The model wrote our name in Marathi letters as "सॅमसंग डेंटल क्लिनिक" (Samsung) on 26 December
 _OUR = r"(?!(?:आमच|आपल|हमार|अपन|इस|या|एक|our|the|a|this|your)\S*\s)"
-WRONG_NAME = re.compile(rf"(?<![\w\u0900-\u097F]){_OUR}[\w\u0900-\u097F]+\s+(?:ड[ेैॅ](?:ं|न्)ट\S*\s+(?:क्लिनिक|क्लीनिक|क्लिनीक)|dental clinic)", re.I)
+WRONG_NAME = re.compile(rf"(?<![\w\u0900-\u0963\u0966-\u097F]){_OUR}[\w\u0900-\u097F]+\s+(?:ड[ेैॅ](?:ं|न्)ट\S*\s+(?:क्लिनिक|क्लीनिक|क्लिनीक)|dental clinic)", re.I)
 
 
 def own_name(text: str) -> str:
@@ -197,6 +205,8 @@ class Agent:
         self.pending_lang = None
         self.last_heard = (None, 0)
         self.cancel_doubted = False
+        self.full_name = ""         # the longest name we were given for the booking
+        self.spelled_turn = -1
         self.spelling = ""          # the name as the caller spelled it, letter by letter
         self.day_asked = False      # she already asked "which day?" because nobody had said "today"
         self.doubted = set()        # names the caller doesn't seem to have said
@@ -279,8 +289,14 @@ class Agent:
                 if self.live_call and not self.spelling and a["name"] not in self.doubted and not was_said(a["name"], [*self.user_texts, self.last_user]):
                     self.doubted.add(a["name"])        # once: a spelled-out name can be right without matching
                     return {"booked": False, "instruction": f"The caller did not say the name {a['name']}. Ask for their name. Only if they really gave it, call this again."}
+                a["name"] = " ".join(w.capitalize() if len(w) > 2 and w.isupper() and w.isascii() else w for w in a["name"].split())      # "Swapnil JOSHI"
+                if len(a["name"].split()) == 1 and len(self.full_name.split()) > 1 and same_person(a["name"], self.full_name):
+                    a["name"] = self.full_name              # they spelled "Swapnil"; it is still Swapnil Joshi
+                self.full_name = a["name"]
                 if self.live_call and self.spelling:       # letters the caller spelled win over what the model heard
                     a["name"] = corrected(a["name"], self.spelling)
+                if self.live_call and self.spelled_turn == self.turn and not SAID_YES.search(self.last_user):
+                    a["caller_confirmed"] = False         # spelling a name is not a yes: read the letters back first
                 d, t = parse_day(a["day"]), parse_time(a["time"])
                 key = (a["name"].strip().lower(), a["service"], d.isoformat(), t.strftime("%H:%M"))
                 if t not in self.book.slots_for(d):
@@ -299,7 +315,7 @@ class Agent:
                 if not gate_ok and self.live_call and self._read_back_earlier(t) and SAID_YES.search(self.last_user) and not BUT_NO.search(self.last_user):
                     gate_ok = a["caller_confirmed"] = True      # we asked about this time and they said yes: don't ask again
                 if not a.get("caller_confirmed") or not gate_ok:
-                    if not a.get("caller_confirmed") and not a.get("name_corrected") and self.said and self.said[-1][0] == self.turn - 1 and self._read_back_earlier(t) \
+                    if not a.get("caller_confirmed") and not a.get("name_corrected") and self.spelled_turn != self.turn and self.said and self.said[-1][0] == self.turn - 1 and self._read_back_earlier(t) \
                             and any(p in self.said[-1][1] for p in self._time_pats(t)) \
                             and (not self.live_call or was_said(a["name"], [self.said[-1][1]])):      # without the name it was no read-back
                         # we asked this in our last reply without using the tool; don't ask the same thing twice
@@ -597,18 +613,23 @@ class Agent:
     def _time_pats(t):
         h24, h12, m = t.hour, (t.hour % 12) or 12, t.strftime("%M")
         pats = {f"{h}:{m}" for h in (h24, h12, f"{h24:02d}")} | {f"{h}h{m}" for h in (h24, h12)} | \
-               {f"{h} h {m}" for h in (h24, h12)} | {f"{h}.{m}" for h in (h24, h12)} | {f"{h24}時{m}分", f"{h24}点{m}"}
+               {f"{h} h {m}" for h in (h24, h12)} | {f"{h}.{m}" for h in (h24, h12)} | {f"{h}{u}{m}" for h in (h24, h12) for u in ("時", "点", "點", "시 ", "시")}
         if m == "30":
-            pats |= {f"{h24}時半", f"{h24}点半"}
+            pats |= {f"{h}{u}半" for h in (h24, h12) for u in ("時", "点", "點")} | {f"{h}시 반" for h in (h24, h12)}
         return pats
 
     def _read_back_earlier(self, t) -> bool:
+        """Did we already ask the caller about exactly this one time? Then a yes books it, in every language."""
         pats = self._time_pats(t)
-        hour = r"(?<![\d:.])\d{1,2}(?=\s*(?:बजे|वाजता|वाजे))"        # "दोपहर 1 बजे" says the time without ":00"
-        one_time = lambda text: len(set(re.findall(rf"\d{{1,2}}[:.]\d{{2}}|{hour}", text))) <= 1   # "10:00, 10:30 or 11:00" is an offer
-        said = lambda text: any(p in text for p in pats) or (t.minute == 0 and str(t.hour % 12 or 12) in re.findall(hour, text))
         plain = str.maketrans("०१२३४५६७८९", "0123456789")
-        return any(turn < self.turn and one_time(x) and said(x) for turn, text in self.said for x in [text.translate(plain)])
+        full = {str(t.hour), str(t.hour % 12 or 12)}
+
+        def asked(text):
+            hours = [a or b for a, b in FULL_HOUR.findall(text)]                 # times said without ":00"
+            if len(set(re.findall(r"\d{1,2}[:.]\d{2}", text)) | set(hours)) > 1 or TWO_TIMES.search(text):
+                return False                                                     # "10:00, 10:30 or 11:00" is an offer
+            return any(re.search(rf"(?<!\d){re.escape(p)}(?!\d)", text) for p in pats) or (t.minute == 0 and bool(full & set(hours)))
+        return any(turn < self.turn and asked(text.translate(plain)) for turn, text in self.said)
 
     def _said_today(self) -> bool:
         """The caller already heard us say "today" (or today's date) and went on with the booking."""
@@ -682,6 +703,7 @@ class Agent:
         out = re.sub(rf"{re.escape(NAME)}(?:[\s,(–-]+{re.escape(NAME)}\)?)+", NAME, out)      # once in Latin and once in Hindi letters
         out = speech.say_dates(self.lang, out)
         if self.live_call:
+            out = speech.as_a_woman(self.lang, out)
             if self.lang == "hi-IN" and not speech.HERSELF.search(" ".join(self.user_texts)):
                 out = speech.polite_you(out)
             if self.turn > 2:
@@ -844,8 +866,9 @@ class Agent:
                 self.history.append(types.Content(role="model", parts=[types.Part(text=bye)]))
                 return bye
         if self.live_call and spelled(user_text):
+            self.spelled_turn = self.turn
             self.spelling = split_spelling(spelled(user_text), self.user_texts)
-            note = f"{note}\n(system: they spelled a name: {self.spelling}. Use exactly this spelling. If it is for a booking already made, call correct_name now.)".strip()
+            note = f"{note}\n(system: they spelled a name: {self.spelling}. Use exactly this spelling for that part of the name and keep the rest of the name (the surname). If it is for a booking already made, call correct_name now.)".strip()
         if self.live_call:
             note = f"{note}\n{speech.half_times(self.lang, user_text)}".strip()
         if odd:

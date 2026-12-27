@@ -151,18 +151,29 @@ def fix_heard(text: str) -> str:
     return text.replace("बजाना है", "बजे आना है")
 
 
-HERSELF = re.compile(r"(?:ती|रही|गई)\s+(?:हूं|हूँ)|[ूँंउऊ]+गी(?![\u0900-\u097F])")      # the caller speaks of herself: "चाहती हूँ", "आऊंगी"
+HERSELF = re.compile(r"(?:ती|रही|गई)\s+(?:हूं|हूँ)|[ूँंउऊ]+गी(?![\u0900-\u0963\u0966-\u097F])")      # the caller speaks of herself: "चाहती हूँ", "आऊंगी"
 
 
 def polite_you(text: str) -> str:
     """She mixed up her own form with the caller's: "क्या आप चाहेंगी?" to a man. आप + चाहेंगे / सकते हैं is right for everyone."""
     def one(m):
         x = m[0]
-        if not re.search(r"(?<![\u0900-\u097F])आप(?![\u0900-\u097F])", x):
+        if not re.search(r"(?<![\u0900-\u0963\u0966-\u097F])आप(?![\u0900-\u0963\u0966-\u097F])", x):
             return x
-        x = re.sub(r"ेंगी(?![\u0900-\u097F])", "ेंगे", x)
+        x = re.sub(r"ेंगी(?![\u0900-\u0963\u0966-\u097F])", "ेंगे", x)
         return re.sub(r"(त|रह)ी(?=\s+हैं)", lambda k: k[1] + ("े"), x)
     return re.sub(r"[^।.?!]+[।.?!]*", one, text)
+
+
+def as_a_woman(code: str, text: str) -> str:
+    """Daijobu has a woman's voice, but the model sometimes says "मी मदत करू शकतो" or "मैं कर सकता हूँ"."""
+    if code == "mr-IN":
+        return re.sub(r"[^.?!।]+", lambda m: re.sub(r"(शक|कर|बोल|सांग|दे|घे|पाह|बघ|ठेव|विचार)तो(?=ये)?(?![\u0900-\u0963\u0966-\u097F])", r"\1ते", m[0])
+                      if re.search(r"(?<![\u0900-\u0963\u0966-\u097F])मी(?![\u0900-\u0963\u0966-\u097F])", m[0]) else m[0], text)
+    if code == "hi-IN":
+        text = re.sub(r"(त|रह)ा(?=\s+ह(?:ूँ|ूं))", r"\1ी", text)
+        return re.sub(r"([ूउऊ][ँं])गा(?![\u0900-\u0963\u0966-\u097F])", r"\1गी", text)
+    return text
 
 
 def no_second_welcome(text: str, clinic: str) -> str:
@@ -203,7 +214,7 @@ def goodbye(code: str, text: str) -> str | None:
     if code[:2] in ("hi", "mr") and re.match(r"\W*(?:नहीं|नही|नाही|नको|no\b)", text, re.I) and len(text.split()) <= 6:
         # "नहीं है llenando, ok" was नहीं, धन्यवाद: drop foreign words that mean nothing here, but never a request
         text = re.sub(r"\b(?!cancel|change|book|time|name|spell|wait|but|sorry|day|date|call|doctor|owner)[a-z\u00c0-\u024f]+\b", "", text, flags=re.I)
-        text = re.sub(r"(?<![\u0900-\u097F])(?:है|हैं|तो|आज|आहे|अब)(?![\u0900-\u097F])", "", text)
+        text = re.sub(r"(?<![\u0900-\u0963\u0966-\u097F])(?:है|हैं|तो|आज|आहे|अब)(?![\u0900-\u0963\u0966-\u097F])", "", text)
     return GOODBYE.get(code.split("-")[0]) if done and _ONLY_BYE.fullmatch(text.strip()) else None
 
 
@@ -218,8 +229,8 @@ def _alt(words) -> str:
     return "|".join(sorted(words, key=len, reverse=True)) + r"|1[0-2]|[1-9]"
 
 
-_END = r"(?![\w\u0900-\u097F])"
-_START = r"(?<![\w\u0900-\u097F])"
+_END = r"(?![\w\u0900-\u0963\u0966-\u097F])"
+_START = r"(?<![\w\u0900-\u0963\u0966-\u097F])"
 _INDIC = re.compile(unicodedata.normalize("NFC", rf"{_START}(साडे|साड़े|साढे|साढ़े|सव्वा|सवा|पावणे|पाऊणे|पौने)\s*({_alt(_NUM)}){_END}|{_START}(दीड|डेढ|डेढ़|अडीच|ढाई){_END}"))
 _HALB = {"de": (re.compile(rf"\bhalb\s+({_alt(_DE)})\b", re.I), _DE), "nl": (re.compile(rf"\bhalf\s+({_alt(_NL)})\b", re.I), _NL)}
 

@@ -138,3 +138,43 @@ def test_joined_letters_are_split_by_what_was_said(tmp_path):
         d += timedelta(days=1)
     r = call(a, "correct_name", said[1], new_name="Zaydan Khan", day=d.isoformat(), time="16:30")
     assert "book_appointment NOW" in r["instruction"]
+
+
+def test_spelling_the_first_name_keeps_the_surname(tmp_path):
+    a, _ = make(tmp_path, {})
+    a.live_call, a.lang, a.turn = True, "mr-IN", 3
+    d = datetime.now(TZ).date() + timedelta(days=1)
+    while not a.book.slots_for(d):
+        d += timedelta(days=1)
+    b = dict(service="Dental check-up", day=d.isoformat(), time="17:30")
+    call(a, "book_appointment", "माझं नाव स्वप्नील जोशी आहे", name="Swapnil Joshi", name_in_caller_script="स्वप्नील जोशी", **b)
+    a.said.append((a.turn, a.quick))
+    a.spelling, a.spelled_turn = "Swapnil", a.turn + 1
+    r = call(a, "book_appointment", "माझ्या नावाचं स्पेलिंग S W A P N I L आहे", name="Swapnil", name_in_caller_script="स्वप्नील जोशी", **b)
+    assert r["status"] == "needs_caller_confirmation" and "S-W-A-P-N-I-L" in a.quick and "जोशी" in a.quick
+    a.said.append((a.turn, a.quick))
+    assert call(a, "book_appointment", "हो", name="Swapnil JOSHI", caller_confirmed=True, **b)["booked"] and a.book.all()[0][0] == "Swapnil Joshi"
+
+
+def test_she_speaks_as_a_woman():
+    assert speech.as_a_woman("mr-IN", "मी तुम्हाला कशी मदत करू शकतो?") == "मी तुम्हाला कशी मदत करू शकते?"
+    assert speech.as_a_woman("mr-IN", "डॉक्टर उद्या येऊ शकतो.") == "डॉक्टर उद्या येऊ शकतो."
+    assert speech.as_a_woman("hi-IN", "मैं मदद कर सकता हूँ, मैं पूछूँगा।") == "मैं मदद कर सकती हूँ, मैं पूछूँगी।"
+
+
+def test_spelling_is_not_a_yes(tmp_path):
+    a, _ = make(tmp_path, {})
+    a.live_call, a.lang, a.turn = True, "mr-IN", 3
+    d = datetime.now(TZ).date() + timedelta(days=1)
+    while not a.book.slots_for(d):
+        d += timedelta(days=1)
+    b = dict(name="Swapnil Joshi", service="Dental check-up", day=d.isoformat(), time="17:30")
+    call(a, "book_appointment", "माझं नाव स्वप्नील जोशी आहे", **b)
+    a.said.append((a.turn, a.quick))
+    a.spelling, a.spelled_turn = "Swapnil", a.turn + 1
+    assert not call(a, "book_appointment", "माझ्या नावाचं स्पेलिंग S W A P N I L आहे", caller_confirmed=True, **b)["booked"] and not a.book.all()
+
+
+def test_hindi_full_stop_ends_a_word():
+    from app.agent import SAID_YES
+    assert SAID_YES.search("हां।") and SAID_YES.search("हो।") and not SAID_YES.search("होली") and speech.polite_you("क्या आप आना चाहेंगी।") == "क्या आप आना चाहेंगे।"
