@@ -108,7 +108,7 @@ for _c in LANGS:
 # "Am I speaking with Karnsinh?" -> "speaking", "बोलतोय", "मीच बोलतोय", "बोल रहा हूँ"
 THATS_ME = re.compile(r"\b(speaking|this is (he|she|him|her|me)|it'?s me|that'?s me|soy yo|c'est moi|am apparat)\b|बोलतोय|बोलतेय|बोलत आहे|बोला(?![\u0900-\u097F])|बोल रह|मीच|मैं ही|बोलिए|बोलो|本人|はい、私", re.I)
 # "Who is this?", "कौन बोल रहा है?", "he isn't here": never a sign that it is them
-NOT_ME = re.compile(r"\b(who|whos|what|which|wrong|kaun|kon|qui[eé]n|qui|wer|quem|chi|кто|kim|siapa|wie)\b|कौन|कोण|क्या काम|काय काम|ग़लत|गलत|चुकीचा|誰|どなた|谁|誰|누구|ใคร", re.I)
+NOT_ME = re.compile(r"\b(who|whos|what|which|wrong|kaun|kon|qui[eé]n|qui|wer|quem|chi|кто|kim|siapa|wie)\b|कौन|कोण|क्या काम|काय काम|ग़लत|गलत|चुकीच|誰|どなた|谁|誰|누구|ใคร", re.I)
 # The caller is finished: thanks / bye / no / that's all, in the call languages.
 BYE_WORDS = re.compile(r"\bthe new (1|one)\b|acuraude|braude|राहू\s?दे|राहुदे|रहने दो|न्यबाद|न्यवाद|\b(no|nope|nothing|bye|goodbye|thanks?|thank you|that'?s all|done)\b|नहीं|नही|नाही|नको|धन्यवाद|शुक्रिया|थँक|थैंक|अलविदा|बाय|बस|no gracias|gracias|adiós|merci|au revoir|non|danke|tschüss|nein|ありがとう|いいえ|結構|さようなら|obrigad|tchau|não|спасибо|нет|до свидания|grazie|arrivederci|teşekkür|hayır|terima kasih|tidak|cảm ơn|không|tạm biệt|ขอบคุณ|ไม่|bedankt|dank je|nee|dziękuję|nie|நன்றி|இல்லை|ధన్యవాదాలు|లేదు|ಧನ್ಯವಾದ|ಇಲ್ಲ|നന്ദി|ഇല്ല|감사|아니|안녕", re.I)
 
@@ -201,6 +201,7 @@ class Agent:
         self.on_language, self.on_booked, self.on_callback = on_language, on_booked, on_callback
         self.tool_log: list[str] = []  # for evals
         self.pending = None   # booking details waiting for the caller's yes
+        self.read_back_args = None      # (key, the exact details) of that booking, so a yes can book it without the model
         self.turn = 0
         self.history: list[types.Content] = []
         self.last_user = ""
@@ -333,7 +334,7 @@ class Agent:
                         # we asked this in our last reply without using the tool; don't ask the same thing twice
                         return {"booked": False, "time_is_free": True, "status": "already_read_back",
                                 "instruction": "You read this time back in your last reply. If the caller's latest message is a clear yes, call book_appointment again NOW with the same details and caller_confirmed=true. If it is not a clear yes, answer what they said instead."}
-                    self.pending = (key, self.turn)
+                    self.pending, self.read_back_args = (key, self.turn), (key, dict(a))
                     when = f"{d.strftime('%A %d %B')} at {t.strftime('%-I:%M %p')}"
                     if self.live_call:
                         self.quick = speech.read_back(self.lang, self._spoken_name(a), a["service"], d, t, self.cancelled_turn == self.turn)
@@ -492,10 +493,17 @@ class Agent:
         h, m = fresh.pop()
         return old.replace(hour=h, minute=m) if h < 24 else None
 
-    async def _yes_to_change(self, text: str) -> str:
-        """A plain yes to "shall I move it to 4?" needs no model: no waiting, no request used."""
-        if not (SAID_YES.search(text) and not BUT_NO.search(text) and "?" not in text and langid.size(text) <= 5 and not re.search(r"\d|बजे|वाजता|वाजले", text)):
+    async def _plain_yes(self, text: str) -> str:
+        """A plain yes to "is everything right?" or "shall I move it to 4?" needs no model: no waiting, no request used."""
+        if not (SAID_YES.search(text) and not BUT_NO.search(text) and not NOT_ME.search(text) and not spelled(text) and "?" not in text and langid.size(text) <= 5 and not re.search(r"\d|बजे|वाजता|वाजले", text)):
             return ""
+        if self._booking_pending(self.turn - 1) and self.read_back_args and self.read_back_args[0] == self.pending[0]:
+            args = self.read_back_args[1]
+            if speech.booked(self.lang, args["name"], args["service"], parse_day(args["day"]), parse_time(args["time"])) is None:
+                return ""                             # other languages: the model says it in that language
+            self.acting = True
+            r = await self._run_tool("book_appointment", {**args, "caller_confirmed": True})
+            return (self.quick or "") if r.get("booked") else ""
         old = new = None
         if self.pending and self.pending[0][0] == "change":
             if self.pending[1] == self.turn - 1:
@@ -1028,7 +1036,7 @@ class Agent:
                 self.history += [types.Content(role="user", parts=[types.Part(text=user_text)]), types.Content(role="model", parts=[types.Part(text=line)])]
                 return line
             note = f"{note}\n{extra}".strip()
-        done = await self._yes_to_change(user_text) if self.live_call else ""
+        done = await self._plain_yes(user_text) if self.live_call else ""
         if done:
             self.quick = None
             self.history += [types.Content(role="user", parts=[types.Part(text=user_text)]), types.Content(role="model", parts=[types.Part(text=done)])]
