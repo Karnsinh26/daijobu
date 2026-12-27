@@ -70,6 +70,11 @@ def is_machine(text: str) -> bool:
     return sum(bool(p.search(text)) for p in _MACHINE) >= 2
 
 
+def public_host() -> str:
+    """Our address on the internet, without https://. Render tells us its own; on a laptop it comes from ngrok."""
+    return os.getenv("PUBLIC_HOST") or os.getenv("RENDER_EXTERNAL_HOSTNAME") or ""
+
+
 def callable_number(phone: str) -> bool:
     p = phone or ""
     return bool(re.fullmatch(r"\+91[6-9]\d{9}", p) or (re.fullmatch(r"\+1[2-9]\d{2}[2-9]\d{6}", p) and p[2:5] not in FAR_PLUS1))
@@ -109,7 +114,7 @@ async def prepare(job: Job, translate):
 def _place(job: Job):
     from twilio.rest import Client
     c = Client(os.environ["TWILIO_API_KEY"], os.environ["TWILIO_API_SECRET"], os.environ["TWILIO_ACCOUNT_SID"])
-    host = os.getenv("PUBLIC_HOST")
+    host = public_host()
     if not host:                 # the same public address that incoming calls already use
         host = re.sub(r"^https?://([^/]+).*$", r"\1", c.applications(os.environ["TWIML_APP_SID"]).fetch().voice_url or "")
     mine = os.getenv("TWILIO_NUMBER") or next((n.phone_number for n in c.incoming_phone_numbers.list(limit=1)), None)

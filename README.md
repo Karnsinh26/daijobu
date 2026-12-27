@@ -81,3 +81,9 @@ On 47 real lines from our own test calls the phone tag was right on 19 and our d
 (one rule was adjusted after seeing these lines). On held-out dataset sentences of 4-8 words it is 97-100% accurate.
 It is trained on transcripts of real human speech: [Google FLEURS](https://huggingface.co/datasets/google/fleurs)
 and [Amazon MASSIVE](https://huggingface.co/datasets/AmazonScience/massive), both CC BY 4.0. Rebuild it with `scripts/train_langid.py`.
+
+## Put it online
+
+`render.yaml` runs Daijobu on Render's free plan. In Render choose New > Blueprint, pick this repository, and paste the five keys it asks for (`python scripts/copy_keys.py` copies them one by one without showing them). Render makes the owner password itself. Then set the Voice URL of the Twilio TwiML App to `https://<your-service>.onrender.com/twiml`.
+
+The free plan has no permanent disk, so bookings are erased at every restart. The server visits its own `/health` page every 10 minutes, because a sleeping server can't answer the phone.

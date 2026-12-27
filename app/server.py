@@ -1,7 +1,7 @@
 """Twilio Conversation Relay server. Twilio does speech-to-text and text-to-speech;
 we exchange text over a WebSocket and switch languages mid-call."""
 from __future__ import annotations
-import asyncio, json, logging, os, re, secrets, time
+import asyncio, contextlib, json, logging, os, re, secrets, time, urllib.request
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -19,7 +19,35 @@ from .owner import HELP, OwnerDesk, lang_name
 BUSINESS = os.getenv('BUSINESS_NAME', 'Sunrise Dental Clinic')
 
 load_dotenv()
-app = FastAPI(title="Daijobu")
+
+
+async def keep_awake(url: str, every: int = 600):
+    """A free Render server sleeps after 15 minutes without visitors, and a sleeping server can't answer the phone."""
+    while True:
+        await asyncio.sleep(every)
+        try:
+            await asyncio.to_thread(lambda: urllib.request.urlopen(f"{url}/health", timeout=20).read())
+        except Exception as e:
+            print(f"KEEP AWAKE: {type(e).__name__}: {str(e)[:100]}", flush=True)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_):
+    url = os.getenv("RENDER_EXTERNAL_URL", "")       # only set on Render
+    task = asyncio.create_task(keep_awake(url)) if url else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Daijobu", lifespan=lifespan)
+
+
+@app.api_route("/health", methods=["GET", "HEAD"])
+async def health():
+    return {"ok": True}
+
+
 book = AppointmentBook(os.getenv("DB_PATH", "bookings.db"))
 
 _background = set()        # keeps references, so Python doesn't drop a task halfway
@@ -151,7 +179,7 @@ def _lang_tag(c):
 
 @app.api_route("/twiml", methods=["GET", "POST"])
 async def twiml(request: Request):
-    host = os.getenv("PUBLIC_HOST") or request.headers["host"]
+    host = outcall.public_host() or request.headers["host"]
     form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
     view = form.get("view", "")          # the call page's own code: it comes back to us in the "setup" message
     if form.get("CallSid"):
@@ -215,7 +243,7 @@ async def relay_ended(request: Request):
     log(f"   CALL BROKE ({code} {form.get('ErrorMessage', '')[:120]}): " + ("connecting again" if tries < MAX_RETRIES else "giving up"))
     if tries >= MAX_RETRIES:
         return Response("<Response><Say>Sorry, we have a problem with the line. Please call again in a few minutes.</Say><Hangup/></Response>", media_type="text/xml")
-    host = os.getenv("PUBLIC_HOST") or request.headers["host"]
+    host = outcall.public_host() or request.headers["host"]
     lang = getattr(agent, "lang", "en-IN")
     return Response(relay_xml(host, request.query_params.get("view", ""), tries + 1, lang, phrase(WELCOME_BACK, agent) if agent else GREETING), media_type="text/xml")
 

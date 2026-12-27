@@ -1,7 +1,7 @@
-fastapi
-uvicorn[standard]
-python-dotenv
-google-genai
-pytest
-holidays
-twilio
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+python-dotenv==1.2.4
+google-genai==3.9.0
+pytest==9.2.0
+holidays==0.110
+twilio==9.14.1

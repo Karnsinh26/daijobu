@@ -1,0 +1,35 @@
+# Puts Daijobu online on Render's free plan. No secrets in this file: Render asks for the "sync: false" values once.
+services:
+  - type: web
+    name: daijobu
+    runtime: python
+    plan: free                 # never remove this line: the default plan costs money
+    region: virginia           # closest to Twilio
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: "off"     # a deploy erases the bookings and cuts running calls, so it is started by hand
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.5"
+      - key: PORT
+        value: "10000"
+      - key: TZ
+        value: Asia/Kolkata
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: MAX_CALLS_PER_DAY   # protects the Twilio credit
+        value: "20"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_API_KEY
+        sync: false
+      - key: TWILIO_API_SECRET
+        sync: false
+      - key: TWIML_APP_SID
+        sync: false
+      - key: OWNER_PASSWORD      # Render makes a long random one; see it under Environment
+        generateValue: true
