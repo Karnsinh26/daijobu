@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from html import escape as html_escape
 from urllib.parse import parse_qsl
 from .booking import TZ
-from . import speech, whatsapp
+from . import outcall, speech, whatsapp
 from .owner import HELP, OwnerDesk, lang_name
 
 BUSINESS = os.getenv('BUSINESS_NAME', 'Sunrise Dental Clinic')
@@ -159,16 +159,36 @@ async def twiml(request: Request):
         if not book.allow_call(who or "unknown", MAX_CALLS_PER_DAY, MAX_CALLS_PER_NUMBER):
             log("(call refused: today's limit is reached)")
             return Response("<Response><Say>Thank you for calling. Our demo line has reached its limit for today. Please try again tomorrow.</Say><Hangup/></Response>", media_type="text/xml")
+    job = outcall.JOBS.get(request.query_params.get("job", ""))
+    if request.query_params.get("job") and not job:
+        return Response("<Response><Hangup/></Response>", media_type="text/xml")
+    if job:                              # we are calling a customer for the owner
+        return Response(relay_xml(host, "", code=job.lang, greeting=job.opening, job=job.id), media_type="text/xml")
     return Response(relay_xml(host, view), media_type="text/xml")
 
 
-def relay_xml(host: str, view: str, tries: int = 0, code: str = "en-IN", greeting: str = GREETING) -> str:
+@app.post("/outcall-status")
+async def outcall_status(request: Request):
+    """Twilio tells us how a call to a customer ended; the owner gets one clear sentence."""
+    job = outcall.JOBS.get(request.query_params.get("job", ""))
+    if job:
+        form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
+        status = form.get("CallStatus", "")
+        log(f"(call to the customer ended: {status})")
+        text = outcall.finish(job, status, book)
+        if text:
+            background(desk.to_owner(text))
+        owner_refresh()
+    return Response(status_code=204)
+
+
+def relay_xml(host: str, view: str, tries: int = 0, code: str = "en-IN", greeting: str = GREETING, job: str = "") -> str:
     langs = "".join(_lang_tag(c) for c in CALL_LANGS)
     view = view if VIEW.fullmatch(view) else ""
-    param = (f'<Parameter name="view" value="{view}"/>' if view else "") + ('<Parameter name="resume" value="1"/>' if tries else "")
+    param = (f'<Parameter name="view" value="{view}"/>' if view else "") + ('<Parameter name="resume" value="1"/>' if tries else "") + (f'<Parameter name="job" value="{job}"/>' if job else "")
     xml = f"""<?xml version="1.0" encoding="UTF-8"?><Response><Connect action="https://{host}/relay-ended?tries={tries}&amp;view={view}">
 <ConversationRelay url="wss://{host}/ws" ttsLanguage="{code}" ttsProvider="Google"{_voice(code)} transcriptionLanguage="multi" transcriptionProvider="Deepgram" speechModel="nova-3-general"
- hints="{HINTS}" interruptible="true" partialPrompts="true" welcomeGreeting="{greeting}">{langs}{param}</ConversationRelay></Connect></Response>"""
+ hints="{HINTS}" interruptible="true" partialPrompts="true" welcomeGreeting="{html_escape(speech.for_voice(greeting))}">{langs}{param}</ConversationRelay></Connect></Response>"""
     return xml
 
 
@@ -324,6 +344,9 @@ async def ws(socket: WebSocket):
         await say(text, preemptible=True)       # if the answer comes after all, it replaces this
         if asked_again < 2:
             wait_for_caller(text)
+        elif getattr(agent, "job", None):        # voicemail or nobody there: don't pay for five minutes of silence
+            await asyncio.sleep(8)
+            await socket.send_text(json.dumps({"type": "end"}))
 
     def wait_for_caller(spoken: str):
         nonlocal quiet
@@ -424,6 +447,13 @@ async def ws(socket: WebSocket):
                 agent.live_call = True
                 agent.on_tool = lambda n, a, r: log(f"   TOOL {n} {a.get('day', '')} {a.get('time', '')} -> "
                                                     + str({k: v for k, v in r.items() if k not in ("instruction", "free_slots_that_day")})[:170])
+            job = outcall.JOBS.get(str(custom.get("job", "")))
+            if job and job.phase == "who" and not job.closed:
+                log(f"(calling a customer for the owner, in {lang_name(job.lang)}) {job.opening}")
+                agent.begin_outcall(job)
+                if job.lang != "en-IN":
+                    await switch(job.lang)
+                wait_for_caller(job.opening)
             if sid:
                 SAVED[sid] = (time.monotonic(), agent, view)
         elif msg["type"] == "prompt" and agent and msg.get("last") is False:

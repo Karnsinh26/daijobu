@@ -4,20 +4,20 @@ from __future__ import annotations
 import asyncio, difflib, os, re, time
 from google import genai
 from google.genai import types
-from .booking import SLOT_MINUTES, SERVICES, AppointmentBook, parse_day, parse_time
+from .booking import OPEN, SLOT_MINUTES, SERVICES, AppointmentBook, parse_day, parse_time
 from .prompt import CALL_LANGS, LANGS, system_prompt
-from . import langid, speech
-from .names import _fits, corrected, same_person, spelled, surname_too, understand, was_said
+from . import langid, outcall, speech
+from .names import _fits, corrected, same_person, spelled, surname_too, understand, was_said, was_said_strict
 from .business import FALLBACK_LINE, NAME, TZ
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Each Gemini model has its own free daily limit; when one is used up, use the next.
-FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-3.5-flash,gemini-3-flash-preview").split(",") if m.strip()]
+FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-3-flash-preview,gemini-3.5-flash").split(",") if m.strip()]
 MISSING: dict = {}        # model -> until when to skip it, after Google answered "404 not found"
 EXHAUSTED: dict = {}      # model -> quota day on which its free limit ran out
-LIVE_TIMEOUT = 6          # seconds before we give up on one model during a live call
+LIVE_TIMEOUT = 9          # seconds before we give up on one model during a live call
 HEDGE_AFTER = 2.0         # no answer after this long: ask the next model too, first answer wins
 # Short garbled Hindi or Spanish ("Ah, usted dice") can look like English to the detector, so a short
 # sentence only counts as English if it has an everyday English word in it.
@@ -105,6 +105,10 @@ for _c in LANGS:
     LANG_SCRIPT.setdefault(_c, "latin")
 
 
+# "Am I speaking with Karnsinh?" -> "speaking", "बोलतोय", "मीच बोलतोय", "बोल रहा हूँ"
+THATS_ME = re.compile(r"\b(speaking|this is (he|she|him|her|me)|it'?s me|that'?s me|soy yo|c'est moi|am apparat)\b|बोलतोय|बोलतेय|बोलत आहे|बोला(?![\u0900-\u097F])|बोल रह|मीच|मैं ही|बोलिए|बोलो|本人|はい、私", re.I)
+# "Who is this?", "कौन बोल रहा है?", "he isn't here": never a sign that it is them
+NOT_ME = re.compile(r"\b(who|whos|what|which|wrong|kaun|kon|qui[eé]n|qui|wer|quem|chi|кто|kim|siapa|wie)\b|कौन|कोण|क्या काम|काय काम|ग़लत|गलत|चुकीचा|誰|どなた|谁|誰|누구|ใคร", re.I)
 # The caller is finished: thanks / bye / no / that's all, in the call languages.
 BYE_WORDS = re.compile(r"\bthe new (1|one)\b|acuraude|braude|राहू\s?दे|राहुदे|रहने दो|न्यबाद|न्यवाद|\b(no|nope|nothing|bye|goodbye|thanks?|thank you|that'?s all|done)\b|नहीं|नही|नाही|नको|धन्यवाद|शुक्रिया|थँक|थैंक|अलविदा|बाय|बस|no gracias|gracias|adiós|merci|au revoir|non|danke|tschüss|nein|ありがとう|いいえ|結構|さようなら|obrigad|tchau|não|спасибо|нет|до свидания|grazie|arrivederci|teşekkür|hayır|terima kasih|tidak|cảm ơn|không|tạm biệt|ขอบคุณ|ไม่|bedankt|dank je|nee|dziękuję|nie|நன்றி|இல்லை|ధన్యవాదాలు|లేదు|ಧನ್ಯವಾದ|ಇಲ್ಲ|നന്ദി|ഇല്ല|감사|아니|안녕", re.I)
 
@@ -132,7 +136,7 @@ OWNER_WORDS = re.compile(r"\b(owner|doctor|dentist|manager|human|person|someone|
 SPEAK_IN = re.compile(r"\b(?:talk|speak)(?:ing)?\s+in\s+(?!a\b|the\b|an\b|detail|private|person|future)\w+", re.I)
 
 # The caller's answer starts with a clear yes ("हां, साढ़े बारह चलेगा") and takes nothing back
-SAID_YES = re.compile(r"^\W*(?:(?:yes|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|चालेल|चलेगा|"
+SAID_YES = re.compile(r"^\W*(?:(?:yes|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|बरं|चालेल|चलेगा|fine|all? ?right|"
                       r"s[ií]|sì|claro|correcto|exacto|vale|oui|d'accord|exact|ja|genau|stimmt|richtig|да|верно|конечно|sim|certo|isso|esatto|giusto|evet|tamam|doğru|ya|benar|betul|klopt|tak|zgadza)"
                       r"(?![\w\u0900-\u0963\u0966-\u097F])|对|對|是的|好的|可以|没错|沒錯|确认|確認|はい|ええ|そうです|네|예|맞|좋아|ใช่|ถูกต้อง|ಹೌದು|ಸರಿ|അതെ|ശരി)", re.I)
 BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako|pero|cambi\w*|non|mais|nein|nicht|aber|нет|не|но|não|mas|ma|hayır|ama|değil|tidak|bukan|tapi|nee|niet|maar|nie|ale)\b|"
@@ -148,7 +152,9 @@ CANCEL_WORDS = re.compile(r"cancel|delete|remove|won'?t come|can'?t (come|make)|
 TOPIC = re.compile(r"\b(soy|me llamo|quisiera|quiero|podr[ií]a\w*|once|media|je voudrais|je suis|ich (?:bin|möchte)|vorrei|sono|gostaria|citas?|cit[aá]|dent\w*|diente\w*|muela\w*|revisi[oó]n|mañana|reserv\w*|cancel\w*|hor[ao]s?|lunes|martes|rendez|demain|dents?|contr[oô]l\w*|heures?|"
                    r"termin\w*|zahn\w*|morgen|uhr|consulta\w*|amanh[ãa]|marcar|appuntament\w*|domani|visita|afspraak|tand\w*|wizyt\w*|z[ęe]b\w*|jutro|godzin\w*|"
                    r"randevu\w*|diş\w*|yarın|saat|janji|gigi|besok|jam|español|français|deutsch|italiano|português|nederlands|polski|türkçe)\b", re.I)
-SAYS_TAKEN = re.compile(r"(not|isn'?t|no longer) (available|free)|unavailable|already (booked|taken)|(उपलब्ध|खाली|फ्री) नहीं|व्यस्त|(उपलब्ध|रिकाम[ीा]|मोकळ[ीा]|खाली|फ्री|शिल्लक) ना?ही"
+SAYS_TAKEN = re.compile(r"(not|isn'?t|no longer) (available|free)|unavailable|already (booked|taken)|(उपलब्ध|खाली|फ्री) नहीं|व्यस्त|(आधीच|पहले से|पहले ही)\s+(ही\s+)?(बुक|भर|आरक्षित|घेत|ले ली)|"
+                        r"ya está (reservad|cogid)|déjà (pris|réservé)|(schon|bereits) (vergeben|gebucht)|já está (reservad|marcad)|既に|すでに|"
+                        r"(उपलब्ध|रिकाम[ीा]|मोकळ[ीा]|खाली|फ्री|शिल्लक) ना?ही"
                         r"|no (está|hay|es) (disponible|libre)|ocupad[oa]|(pas|plus) (disponible|libre)|nicht (mehr )?(frei|verfügbar)|belegt|não está (disponível|livre)|non è (disponibile|liber[oa])|"
                         r"niet (meer )?(beschikbaar|vrij)|niedostępn|zajęt|müsait değil|dolu\b|tidak (tersedia|kosong)|занят|недоступ|空いて(い)?(ない|ません)|埋まって|예약이? ?(다 )?찼|불가능|ไม่ว่าง", re.I)
 
@@ -205,6 +211,7 @@ class Agent:
         self.pending_lang = None
         self.last_heard = (None, 0)
         self.cancel_doubted = False
+        self.job = None             # set when we phoned this person for the owner (outcall.Job)
         self.full_name = ""         # the longest name we were given for the booking
         self.spelled_turn = -1
         self.known_spellings: list = []      # every word they spelled in this call, oldest first
@@ -467,6 +474,41 @@ class Agent:
                     "instruction": f"Never say yes or no about a booking. If the caller asks about another person's appointment, say you can't share that. To protect customers, ask the caller for the {' and the '.join(missing)} of their booking. Then call this again with name, day and time."}
         return {"bookings": [], **self._not_found()}
 
+    def _asked_to_move(self, old: datetime) -> datetime | None:
+        """She asked in her own words "from 3 PM on the 29th to 4 PM?": the new time, if exactly one was offered for that same day."""
+        turn, text = self.said[-1] if self.said else (-1, "")
+        text = text.translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+        if turn != self.turn - 1 or not re.search(r"[?？؟]", text) or TWO_TIMES.search(text) or re.search(r"\bor\b|किंवा|\sया\s|\sकि\s" + (r"|\sकी\s" if self.lang == "mr-IN" else ""), text):
+            return None
+        found = {(int(h), int(m)) for h, m in re.findall(r"(?<!\d)(\d{1,2})[:.](\d{2})(?!\d)", text)}
+        rest = re.sub(r"\d{1,2}[:.]\d{2}", " ", text)
+        found |= {(int(x or y), 0) for x, y in FULL_HOUR.findall(rest)}
+        if {int(n) for n in re.findall(r"\d+", FULL_HOUR.sub(" ", rest))} - {old.year} != {old.day}:
+            return None                               # another day, or no day at all: the usual read-back comes first
+        times = {(h + 12 if h < OPEN.hour else h, m) for h, m in found if h < 24 and m in (0, 30)}
+        fresh = times - {(old.hour, old.minute)}
+        if len(times) != len(found) or len(fresh) != 1 or (len(times) != 2 and not self.job):      # in a call about this booking, "4 PM?" is enough
+            return None
+        h, m = fresh.pop()
+        return old.replace(hour=h, minute=m) if h < 24 else None
+
+    async def _yes_to_change(self, text: str) -> str:
+        """A plain yes to "shall I move it to 4?" needs no model: no waiting, no request used."""
+        if not (SAID_YES.search(text) and not BUT_NO.search(text) and "?" not in text and langid.size(text) <= 5 and not re.search(r"\d|बजे|वाजता|वाजले", text)):
+            return ""
+        old = new = None
+        if self.pending and self.pending[0][0] == "change":
+            if self.pending[1] == self.turn - 1:
+                old, new = (datetime.fromisoformat(x) for x in self.pending[0][1:3])
+        elif self.job and self.job.kind == "move" and not self.pending:
+            old = self.job.old
+            new = self._asked_to_move(old)
+        if not new or speech.changed(self.lang, "", new.date(), new.time()) is None:
+            return ""                                 # other languages: the model says it in that language
+        self.acting = True
+        r = await self._run_tool("change_booking", dict(old_day=old.date().isoformat(), old_time=f"{old:%H:%M}", new_day=new.date().isoformat(), new_time=f"{new:%H:%M}", caller_confirmed=True))
+        return speech.changed(self.lang, r["service"], new.date(), new.time()) if r.get("changed") else ""
+
     def _change(self, a) -> dict:
         od, ot, nd, nt = parse_day(a["old_day"]), parse_time(a["old_time"]), parse_day(a["new_day"]), parse_time(a["new_time"])
         mine = [b for b in self._my_bookings(a.get("name", ""), od, ot) if (b["day"], b["time"]) == (od.isoformat(), f"{ot:%H:%M}")]
@@ -480,7 +522,7 @@ class Agent:
             return {"changed": False, "reason": self.book.why_unavailable(nd, nt) or "The new time is not free.", "old_booking": "unchanged",
                     "free_slots_that_day": [self._both_clocks(x) for x in self.book.slots_for(nd)], "instruction": "Say the new time is not free, that the old booking stays, and offer free times."}
         key = ("change", old.isoformat(), new.isoformat())
-        asked = self.pending is not None and self.pending[0] == key and self.pending[1] < self.turn
+        asked = (self.pending is not None and self.pending[0] == key and self.pending[1] < self.turn) or self._asked_to_move(old) == new
         words = re.sub(r"change|बदल\S*", "", self.last_user, flags=re.I)        # "yes, change it" is a yes
         if not asked or not (a.get("caller_confirmed") or (self.live_call and SAID_YES.search(words) and not BUT_NO.search(words))):
             self.pending = (key, self.turn)
@@ -497,6 +539,77 @@ class Agent:
         if self.live_call and langid.size(self.last_user) <= 9 and "?" not in self.last_user:
             self.quick = speech.changed(self.lang, b["service"], nd, nt)
         return {"changed": True, "service": b["service"], "when": new.strftime("%A %d %B, %-I:%M %p")}
+
+    # ---- we phoned the customer for the owner
+    def begin_outcall(self, job):
+        """Everything she must know before the customer says hello."""
+        b, self.job, self.lang, self.chosen = job.booking, job, job.lang, job.lang.split("-")[0]
+        self.langs_used.add(job.lang)
+        self.verified.add(b["start"])
+        self.full_name, self.owner_told, self.day_asked = b["name"], 0, True
+        self.doubted.add(b["name"])
+        old, slot = job.old, lambda t: t.strftime("%A %Y-%m-%d %H:%M")
+        if job.kind == "move":
+            task = (f"The clinic asks to move their {b['service']} from {slot(old)} to {slot(job.new)}. " + ("The doctor can't do the old time, so it can't stay there. " if job.busy else "")
+                    + "Nothing has changed yet. If the time doesn't suit them, ask which other time would, and offer free times. If they agree, or choose another free time, use change_booking (old day and time, new day and time). "
+                    + ("Only if they refuse other times too, say you will tell the doctor." if job.busy else "If they don't want to change, say kindly that the booking stays as it is."))
+        else:
+            task = (f"Their {b['service']} on {slot(old)} was cancelled by the clinic, because {job.reason or 'the doctor is not available'}. Offer free times. "
+                    f"If they choose one, use book_appointment with the name {b['name']} and the service {b['service']}.")
+        self.history = [types.Content(role="user", parts=[types.Part(text=f"(system: YOU phoned this customer for the clinic; they did not call you. Customer: {b['name']}. {task} "
+                                                                          f"If they ask why: {job.reason or 'the doctor is not available then' if job.busy or job.reason or job.kind == 'cancel' else 'the clinic is rearranging its schedule'}. You know nothing more, so never invent another reason. "
+                                                                          "Don't ask for their name or the service again. Be brief and apologise once for the trouble.)")]),
+                        types.Content(role="model", parts=[types.Part(text=job.opening)])]
+
+    def _outcall(self, text: str) -> tuple[str, str]:
+        """The first steps of such a call, without the model: (what to say, '') or ('', a note for the model)."""
+        job, no = self.job, BUT_NO.search(text)
+        same = self.lang == job.lang
+        if job.phase == "who":
+            if outcall.is_machine(text):
+                job.result, self.ended = "voicemail", True
+                self.tool_log.append("end_call")
+                return job.voicemail, ""
+            if not no and not NOT_ME.search(text) and (THATS_ME.search(text) or SAID_YES.search(text) or was_said_strict(job.booking["name"], text)):
+                job.phase, job.asked_at = "ask", time.monotonic()
+                return (job.proposal, "") if same else ("", f"(system: it is them. Now say this in {LANGS[self.lang]}: {speech.outcall('en-IN', job, NAME)[1]})")
+            job.asked_who += 1
+            if no or job.asked_who > 2:
+                job.result, self.ended = "wrong_person", True
+                self.tool_log.append("end_call")
+                return job.wrong, ""
+            return (job.opening, "") if same else ("", f"(system: say in {LANGS[self.lang]} that you are Daijobu from {NAME} and ask if you are speaking with {job.booking['name']}. Don't mention the booking yet.)")
+        if job.phase == "ask" and SAID_YES.search(text) and not no and langid.size(text) <= 4 and not job.heard():
+            job.asked_at = time.monotonic()          # a second "yes, speaking" while she was still explaining: not an answer yet
+            return (job.proposal, "") if same else ("", f"(system: they spoke before you had finished. Say it again in {LANGS[self.lang]}: {speech.outcall('en-IN', job, NAME)[1]} Call no tool.)")
+        # "Why?" ... "ठीक है": still a yes to our time, unless they refused, named a time, or she offered another one
+        said = next((p.text for c in reversed(self.history) if c.role == "model" for p in c.parts or [] if p.text), "0")
+        ours = {job.new.hour, job.new.hour % 12 or 12, job.new.minute, 0} if job.new else set()
+        asked = job.phase == "ask" or {int(n) for n in re.findall(r"\d+", said)} <= ours
+        job.phase = "talk"
+        if no or re.search(r"\d|बजे|वाजता|वाजले", text):
+            job.offer_open = False
+        if job.kind == "move" and job.offer_open and asked and not self.pending and SAID_YES.search(text) and not no and "?" not in text and langid.size(text) <= 7 and not re.search(r"\d|बजे|वाजता|वाजले", text):
+            if self.book.move(job.booking["start"], job.new):
+                self.verified.add(job.new.isoformat())
+                job.result, self.acting = "agreed", True
+                self.tool_log.append("change_booking")
+                self.book._event("agreed", **{**job.booking, "old": job.booking["start"], "start": job.new.isoformat(), "busy": job.busy})
+                line = speech.changed(self.lang, job.booking["service"], job.new.date(), job.new.time())
+                return (line, "") if line else ("", f"(system: they agreed and the booking IS moved now to {job.new:%A %d %B, %H:%M}. Say that, and ask if there is anything else. Call no tool.)")
+            return "", "(system: they agreed, but that time was taken a moment ago. Say sorry and offer other free times.)"
+        return "", self._calendar_says(text) if job.kind == "move" else ""
+
+    def _calendar_says(self, text: str) -> str:
+        """The times they named, checked in the calendar. A backup model once said a free 4 PM was "already booked" (27 December)."""
+        day, facts = self.job.old.date(), []
+        for h, m in speech.clock_times(self.lang, text):
+            h = h + 12 if h < OPEN.hour else h
+            if h < 24 and m in (0, 30) and (h, m) != (self.job.old.hour, self.job.old.minute):
+                at = self.job.old.replace(hour=h, minute=m).time()
+                facts.append(f"{h}:{m:02d} is {'FREE' if at in self.book.slots_for(day) else 'NOT free'}")
+        return (f"(system: the calendar for {day:%A %d %B} ({day.isoformat()}): {'; '.join(facts)}. If they want a FREE one of these on that day, call change_booking NOW "
+                "(caller_confirmed=false); don't ask in your own words first.)") if facts else ""
 
     def _note_spelling(self, text: str):
         """Remember the letters of this turn, repaired with everything said and spelled before."""
@@ -710,10 +823,12 @@ class Agent:
 
     def snapshot(self):
         """State to roll back to if this reply is cancelled before it does anything real."""
-        return (len(self.history), self.turn, self.pending, list(self.tool_log))
+        return (len(self.history), self.turn, self.pending, list(self.tool_log), self.job and (self.job.phase, self.job.asked_who, self.job.asked_at, self.job.offer_open))
 
     def restore(self, snap):
-        n, self.turn, self.pending, self.tool_log = snap
+        n, self.turn, self.pending, self.tool_log, call = snap
+        if call:
+            self.job.phase, self.job.asked_who, self.job.asked_at, self.job.offer_open = call
         del self.history[n:]
 
     def heard(self, utterance: str):
@@ -907,6 +1022,17 @@ class Agent:
             else:
                 odd = ""
         note = await self._hear(user_text) if self.live_call else ""
+        if self.job and not self.job.result:
+            line, extra = self._outcall(user_text)
+            if line:
+                self.history += [types.Content(role="user", parts=[types.Part(text=user_text)]), types.Content(role="model", parts=[types.Part(text=line)])]
+                return line
+            note = f"{note}\n{extra}".strip()
+        done = await self._yes_to_change(user_text) if self.live_call else ""
+        if done:
+            self.quick = None
+            self.history += [types.Content(role="user", parts=[types.Part(text=user_text)]), types.Content(role="model", parts=[types.Part(text=done)])]
+            return done
         if self.live_call and not self.pending and self._asked_anything_else():
             bye = speech.goodbye(self.lang, user_text)
             if bye:       # "धन्यवाद" after "anything else?": the call is over, no need to ask Gemini and make them wait

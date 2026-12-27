@@ -19,6 +19,7 @@ The page `/owner` is a chat between the owner and Daijobu, with the live schedul
 "I'm 20 minutes late", "cancel 4 PM", "move Rahul to tomorrow 5 PM", "block tomorrow", "list today".
 
 - **Nothing changes until the owner replies YES.** Daijobu first says back exactly what she will do and who is affected.
+- **Daijobu phones the customer for the owner** (`app/outcall.py`). After "move Rahul to 5 PM" and a YES, she calls Rahul in his language, checks she has the right person, and asks. The booking moves only when he agrees; he can also pick another free time. The owner hears how it went, also when nobody answers. Calls go only to customers who phoned before, by day, with a daily limit.
 - Everyday messages are read by plain code (`app/owner.py`). Only other wording goes to Gemini, and an unclear message changes nothing.
 - For every change she writes the customer a message in the language they spoke on the phone, with the next free times.
 - `/owner` and `/bookings` need a password. A visitor on the call page can only see their own call.

@@ -215,6 +215,42 @@ def name_fixed(code: str, name: str, fixed: str, spoken: str) -> str | None:
             "mr": f"नाव दुरुस्त केलं आहे: {spoken}, {letters}. बुकिंगची वेळ तीच आहे. आणखी काही मदत हवी आहे का?"}.get(lang)
 
 
+# ---- when Daijobu phones the customer for the owner (outcall.py)
+def outcall(code: str, job, clinic: str) -> tuple | None:
+    """(who is there?, what it is about, wrong person, voicemail). The booking is only mentioned after they said who they are."""
+    lang, b = code.split("-")[0], job.booking
+    if lang not in NEAR:
+        return None
+    name, old = b["name"], job.old
+    s = SERVICE.get(lang, {}).get(b["service"], b["service"][:1].lower() + b["service"][1:])
+    a = when(lang, old.date(), old.time())
+    n = "" if not job.new else clock(lang, job.new.time()) if job.new.date() == old.date() else when(lang, job.new.date(), job.new.time())
+    free = [when(lang, t.date(), t.time()) for t in job.free[:2]]
+    if lang == "hi":
+        if job.kind == "move":
+            about = f"आपकी {s} की बुकिंग {a} की है। " + ("उस समय डॉक्टर उपलब्ध नहीं हैं। " if job.busy else "") + f"क्या हम इसे {n} कर सकते हैं?"
+        else:
+            about = f"माफ़ कीजिए, आपकी {s} की बुकिंग, {a}, रद्द करनी पड़ी है, क्योंकि डॉक्टर उपलब्ध नहीं हैं। " + (f"क्या {' या '.join(free)} आपके लिए ठीक रहेगा?" if free else "क्या मैं दूसरा समय देखूँ?")
+        return (f"नमस्ते! मैं {clinic} से Daijobu बोल रही हूँ। क्या मेरी बात {name} जी से हो रही है?", about,
+                f"माफ़ कीजिए, ग़लत नंबर लग गया। कृपया {name} जी से कहिए कि {clinic} को फ़ोन करें। धन्यवाद, नमस्ते!",
+                f"नमस्ते, मैं {clinic} से Daijobu बोल रही हूँ। यह संदेश {name} जी के लिए है। कृपया हमें फ़ोन कीजिए। धन्यवाद!")
+    if lang == "mr":
+        if job.kind == "move":
+            about = f"तुमची {s} ची बुकिंग {a} आहे. " + ("त्या वेळी डॉक्टर उपलब्ध नाहीत. " if job.busy else "") + f"ती {n} केली तर चालेल का?"
+        else:
+            about = f"माफ करा, तुमची {s} ची बुकिंग, {a}, रद्द करावी लागली, कारण डॉक्टर उपलब्ध नाहीत. " + (f"{' किंवा '.join(free)} चालेल का?" if free else "दुसरी वेळ पाहू का?")
+        return (f"नमस्कार! मी {clinic} मधून Daijobu बोलतेय. मी {name} यांच्याशी बोलतेय का?", about,
+                f"माफ करा, चुकीचा नंबर लागला. कृपया {name} यांना {clinic} ला फोन करायला सांगा. धन्यवाद!",
+                f"नमस्कार, मी {clinic} मधून Daijobu बोलतेय. हा निरोप {name} यांच्यासाठी आहे. कृपया आम्हाला फोन करा. धन्यवाद!")
+    if job.kind == "move":
+        about = f"You have a {s} booked for {a}. " + ("The doctor isn't available then. " if job.busy else "") + f"Could we move it to {n}?"
+    else:
+        about = f"I'm sorry, your {s}, {a}, had to be cancelled, because the doctor isn't available. " + (f"Would {' or '.join(free)} work for you?" if free else "Shall I look for another time?")
+    return (f"Hello! This is Daijobu, calling from {clinic}. Am I speaking with {name}?", about,
+            f"Sorry, I have the wrong person. Please ask {name} to call {clinic}. Thank you, goodbye!",
+            f"Hello, this is Daijobu from {clinic}, with a message for {name}. Please give us a call. Thank you, goodbye!")
+
+
 # ---- the end of the call
 ANYTHING_ELSE = re.compile(r"anything else[^.?!]*\?\s*$|(?:और (?:कोई|कुछ|किसी|क्या)|(?:कोई|कुछ|किसी|क्या) और)[^।?!]*\?\s*$|(?:आणखी|अजून) (?:काही|कोणती)[^.?!]*\?\s*$", re.I)
 _ONLY_BYE = re.compile(r"(?:\b(?:no|nope|nothing|else|that'?s all|that is all|it|ok|okay|thanks?|thank you|so much|very much|bye|goodbye)\b|धन्यवाद|शुक्रिया|थँक्स?|थैंक्स?|थँक्यू|थैंक्यू|यू|"
@@ -253,6 +289,18 @@ _HALB = {"de": (re.compile(rf"\bhalb\s+({_alt(_DE)})\b", re.I), _DE), "nl": (re.
 def odd_time(code: str, text: str) -> bool:
     """A time that is not on the hour or half hour: "1:15", "सव्वा एक". The clinic has no such slots."""
     return bool(re.search(r"(?<!\d)\d{1,2}[:.](?!00|30)[0-5]\d(?!\d)|= \d+:(?:15|45)", f"{text} {half_times(code, text)}"))
+
+
+def clock_times(code: str, text: str) -> list[tuple[int, int]]:
+    """Clock times said in a sentence, as (hour, minute) on a 12-hour clock: "चार वाजता", "साडेपाच", "4:30", "5 pm"."""
+    plain = unicodedata.normalize("NFC", text).translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    out = [(int(h), int(m)) for h, m in re.findall(r"= (\d+):(\d\d)", half_times(code, text))]
+    plain = _INDIC.sub(" ", plain)
+    out += [(int(h), int(m)) for h, m in re.findall(r"(?<!\d)(\d{1,2})[:.](\d{2})(?!\d)", plain)]
+    plain = re.sub(r"\d{1,2}[:.]\d{2}", " ", plain)
+    for m in re.finditer(unicodedata.normalize("NFC", rf"{_START}({_alt(_NUM)}|2[0-3]|1[3-9])\s*(?:वाज|बजे|baje|o'clock|[ap]\.?m\b|時|点|點|시|uhr\b|uur\b|h\b)"), plain, re.I):
+        out.append((_NUM.get(m[1]) or int(m[1]), 0))
+    return list(dict.fromkeys(out))
 
 
 def half_times(code: str, text: str) -> str:

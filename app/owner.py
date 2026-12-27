@@ -11,15 +11,17 @@ from datetime import date, datetime, time, timedelta
 from .booking import AppointmentBook, CLOSE, OPEN, TZ, parse_day, parse_time
 from .business import NAME
 from .prompt import LANGS
+from . import outcall
 
 YES = re.compile(r"\s*(y|yes|yes please|yep|yeah|ok|okay|sure|confirm|do it|haan?|haa|ho|hoy|हाँ|हां|हा|हो|होय|sí|si|oui|ja|はい)\s*[.!👍]*\s*", re.I)
 NO = re.compile(r"\s*(n|no|nope|don'?t|stop it|leave it|nahi|nahin|nako|नहीं|नही|नाही|नको|non|nein|いいえ)\s*[.!]*\s*", re.I)
 CONFIRM_MINUTES = 10
+NO_CALL = re.compile(r"[\s,]*\b(?:without (?:calling|asking|a call)|don'?t (?:call|phone)(?: (?:him|her|them))?|no call|anyway)\b", re.I)
 BUSY = re.compile(r"\b(busy|not free|not available|can'?t (make|do|come)|occupied)\b|व्यस्त|बिज़ी|बिजी|बिझी|वेळ नाही", re.I)
 LOST = re.compile(r"\W*(i )?(do ?n[o']?t|did ?n[o']?t|dont) (understand|get it|know)\W*|\W*(what|huh|how)\W*|\W*(समझ नहीं आया|समजलं नाही|कळलं नाही)\W*", re.I)
 OTHER_WISH = re.compile(r"\b(cancel|delete|remove|block|close|open|late|list|show|callbacks?)\b", re.I)
 HELP = ("You can write to me in normal words, for example:\n"
-        "• list today\n• I'm 20 minutes late\n• cancel 4 PM\n• move Rahul to tomorrow 5 PM\n"
+        "• list today\n• I'm 20 minutes late\n• cancel 4 PM\n• move Rahul to tomorrow 5 PM (I phone him and ask)\n"
         "• block tomorrow\n• block today 3 PM to 5 PM\n• open tomorrow\n• callbacks\n"
         "I always ask before I change anything.")
 
@@ -199,6 +201,16 @@ async def customer_text(lang: str, english: str) -> str:
         return english
 
 
+async def spoken_text(lang: str, english: str) -> str:
+    """The same for a sentence she says on the phone: a letter ("Estimado paciente ... Atentamente") would sound odd."""
+    try:
+        return await ask_model(f"Translate what a friendly receptionist says on a PHONE CALL into natural spoken {LANGS.get(lang, 'English')} in its native script. "
+                               f"No letter greeting, no signature, nothing added. Keep 'Daijobu', '{NAME}' and people's names exactly as written. "
+                               f"Say dates and times the way people say them aloud. Output only the sentence(s):\n{english}")
+    except Exception:
+        return english
+
+
 def cancel_text(book: AppointmentBook, a: dict, reason: str) -> str:
     when = datetime.fromisoformat(a["start"])
     free = book.next_free_slots(max(when, datetime.now(TZ)))
@@ -230,6 +242,7 @@ class OwnerDesk:
         self.moving = None                    # (expires, booking, busy_then): we asked "which time?" and wait for it
         self.choices: list[str] = []          # answers the page can show as buttons
         self.recent: list[str] = []
+        self.silent = False
         send = to_owner
 
         async def remember(text):
@@ -248,6 +261,12 @@ class OwnerDesk:
         if kind == "changed":
             self.last = a["start"]
             return await self.to_owner(f"🔁 Changed by the customer\n{a['name']} · {a['service']}\nfrom {nice(datetime.fromisoformat(a['old']))}\nto {when}{self._phone(a)}")
+        if kind == "agreed":
+            self.last = a["start"]
+            if a.get("busy"):
+                old = datetime.fromisoformat(a["old"])
+                self.book.mark_unavailable(old, old + timedelta(minutes=30), "the doctor is busy")
+            return await self.to_owner(f"✅ {a['name']} said yes on the phone.\nMoved from {nice(datetime.fromisoformat(a['old']))}\nto {when}")
         if kind == "check_name":
             return await self.to_owner(f"❓ Please check the spelling of this name with the customer\n{a['name']} · {a['service']}\n{when}{self._phone(a)}")
         if kind == "renamed":
@@ -286,6 +305,8 @@ class OwnerDesk:
             return await self.to_owner("No problem. Tell me what you want in your own words, for example: "
                                        "I'm busy at 11, move Rahul to 4 PM. I'll show you the change first and wait for your yes.")
         self.pending = None                  # a new request replaces an unanswered one
+        self.silent = bool(NO_CALL.search(text))      # "move it to 5 PM without calling"
+        text = NO_CALL.sub("", text) or text
         bookings = self.book.upcoming_between(now, now + timedelta(days=120))
         names = {w for b in bookings for w in b["name"].lower().split()}
         a = parse_simple(text, names, now.date())
@@ -319,6 +340,11 @@ class OwnerDesk:
     def _ask(self, now, question: str, action) -> str:
         self.pending = (now + timedelta(minutes=CONFIRM_MINUTES), action)
         return f"{question}\n\nReply YES or NO."
+
+    @staticmethod
+    def _note(blocked: str) -> str:
+        """Why it is a message and not a phone call, only when that is worth knowing."""
+        return f"\n(No phone call: {blocked}.)" if blocked and blocked not in ("not wanted", "phone calls are not set up") else ""
 
     async def _unknown(self, a, bookings, now):
         return "I'm not sure what you want me to do, so I changed nothing.\n\n" + HELP
@@ -373,13 +399,19 @@ class OwnerDesk:
             return problem
         start, reason = datetime.fromisoformat(b["start"]), a.get("reason") or "the doctor is not available"
 
+        blocked = "not wanted" if self.silent else outcall.why_not(b)
+
         async def go():
             if not self._still_booked(b):
                 return "That booking has changed in the meantime, so I did nothing. Write 'list today' to see the latest."
             gone = self.book.mark_unavailable(start, start + timedelta(minutes=30), reason)
+            if not blocked:
+                job = outcall.Job("cancel", b, reason=reason, free=self.book.next_free_slots(max(start, datetime.now(TZ))))
+                if await outcall.start(job, spoken_text):
+                    return f"✅ Cancelled {b['name']}, {nice(start)}. That time stays closed.\n📞 I'm phoning {b['name']} now in {lang_name(b['lang'])} to say sorry and offer another time."
             return f"✅ Cancelled {b['name']}, {nice(start)}. That time stays closed." + await self._tell([(g, cancel_text(self.book, g, reason)) for g in gone])
-        return self._ask(now, f"Cancel {b['name']}, {b['service']}, {nice(start)}?\nI'll keep that time closed and write to the customer in {lang_name(b['lang'])}: "
-                              f"{reason}, plus the next free times.", go)
+        return self._ask(now, f"Cancel {b['name']}, {b['service']}, {nice(start)}?\nI'll keep that time closed and {'write to' if blocked else 'phone'} the customer in {lang_name(b['lang'])}: "
+                              f"{reason}, plus the next free times." + self._note(blocked), go)
 
     async def _move(self, a, bookings, now):
         b, problem = self._find(a, bookings, now)
@@ -398,6 +430,18 @@ class OwnerDesk:
             return (f"{nice(new)} is not free. " + (self.book.why_unavailable(new.date(), new.time()) or "")).strip() + \
                 (f"\nNext free times: {'; '.join(nice(f) for f in free)}" if free else "")
 
+        busy = bool(a.get("busy_then"))
+        blocked = "not wanted" if self.silent else outcall.why_not(b)
+        if not blocked:
+            async def ring():
+                if not self._still_booked(b) or new.time() not in self.book.slots_for(new.date()):
+                    return f"I didn't call: the booking changed or {nice(new)} was taken in the meantime. Nothing changed."
+                if await outcall.start(outcall.Job("move", b, new=new, busy=busy, reason=a.get("reason") or ""), spoken_text):
+                    return f"📞 I'm phoning {b['name']} now in {lang_name(b['lang'])}. The booking stays at {nice(old)} until they say yes. I'll tell you how it went."
+                return "The call could not be started, so nothing changed. Add 'without calling' to move it anyway."
+            return self._ask(now, f"Shall I phone {b['name']} in {lang_name(b['lang'])} and ask to move the {b['service'][:1].lower() + b['service'][1:]}\nfrom {nice(old)}\nto {nice(new)}?\n"
+                                  + (f"You're busy at {old:%-I:%M %p}, so I'll close that time once it's moved.\n" if busy else "") + "It only moves if they agree.", ring)
+
         async def go():
             if not self._still_booked(b) or not self.book.move(b["start"], new):
                 return f"I couldn't move it: the booking changed or {nice(new)} was taken in the meantime. Nothing changed."
@@ -405,9 +449,8 @@ class OwnerDesk:
             if busy:
                 self.book.mark_unavailable(old, old + timedelta(minutes=30), "the doctor is busy")
             return f"✅ Moved {b['name']} to {nice(new)}." + (f" {old:%-I:%M %p} is closed now." if busy else "") + await self._tell([(b, move_text(b, new))])
-        busy = bool(a.get("busy_then"))
         return self._ask(now, f"Move {b['name']}, {b['service']},\nfrom {nice(old)}\nto {nice(new)}?\n" + (f"You're busy at {old:%-I:%M %p}, so I'll keep that time closed.\n" if busy else "")
-                         + f"I'll write to the customer in {lang_name(b['lang'])}.", go)
+                         + f"I'll write to the customer in {lang_name(b['lang'])}." + self._note(blocked), go)
 
     async def _late(self, a, bookings, now):
         mins = a.get("minutes") or 0

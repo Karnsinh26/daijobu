@@ -52,6 +52,11 @@ _LETTERS = {"ए": "a", "बी": "b", "सी": "c", "डी": "d", "ई": "e",
 _LETTERS = {unicodedata.normalize("NFC", k): v for k, v in _LETTERS.items()}
 
 
+def was_said_strict(name: str, text: str) -> bool:
+    """"हो, कर्णसिंह बोलतोय": one word of the name was really said."""
+    return any(_fits(w, h) for w in _words(name) if len(_sound(w)) > 2 for h in _heard(text))
+
+
 def spelled(text: str) -> str:
     """"z a y d a n", "Z-A-Y-D-A-N", "ज़ेड ए वाय डी ए एन" or "my spelling is ZAYDAN" -> "Zaydan". Empty when nothing was spelled."""
     m = re.search(r"(?<![A-Za-z'’])(?:[A-Za-z][\s,.\-]+){2,}[A-Za-z](?![A-Za-z])", text)
