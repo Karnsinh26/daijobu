@@ -192,6 +192,21 @@ def ask_spelling(code: str, name: str) -> str | None:
             "mr": f"बुकिंगमध्ये नाव आहे {letters}. चुकीचं असेल तर एक-एक अक्षर हळू सांगा. हे बरोबर आहे का?"}.get(code.split("-")[0])
 
 
+def name_is(code: str, name: str, spoken: str) -> str | None:
+    """They repeat a name that is already right."""
+    letters = "-".join(name.split()[0].upper())
+    return {"en": f"Yes, the booking is for {name}: {letters}. Is there anything else I can help you with?",
+            "hi": f"जी, बुकिंग {spoken} के नाम से है: {letters}। क्या मैं और कोई मदद कर सकती हूँ?",
+            "mr": f"हो, बुकिंग {spoken} या नावाने आहे: {letters}. आणखी काही मदत हवी आहे का?"}.get(code.split("-")[0])
+
+
+def name_later(code: str, name: str) -> str | None:
+    """After several tries: honest, and the call goes on. The owner gets a message to check it."""
+    return {"en": "Your booking is safe. I've asked the clinic to check the spelling of your name. Is there anything else I can help you with?",
+            "hi": "आपकी बुकिंग पक्की है। नाम की स्पेलिंग जाँचने के लिए मैंने क्लिनिक को बता दिया है। क्या मैं और कोई मदद कर सकती हूँ?",
+            "mr": "तुमची बुकिंग नक्की आहे. नावाचं स्पेलिंग तपासायला मी क्लिनिकला सांगितलं आहे. आणखी काही मदत हवी आहे का?"}.get(code.split("-")[0])
+
+
 def name_fixed(code: str, name: str, fixed: str, spoken: str) -> str | None:
     lang = code.split("-")[0]
     letters = "-".join(fixed.upper())

@@ -167,6 +167,21 @@ class AppointmentBook:
         self._event("renamed", name=name.strip(), phone=row[1], service=row[2], lang=row[3], old=row[0], start=start)
         return True
 
+    def allow_call(self, who: str, per_day: int, per_number: int, now: datetime | None = None) -> bool:
+        """Protects the phone credit. Counts today's calls; the caller's number is stored only as a fingerprint."""
+        import hashlib
+        day = (now or datetime.now(TZ)).date().isoformat()
+        tag = hashlib.sha256(f"{day}{who}".encode()).hexdigest()[:16]
+        self.db.execute("CREATE TABLE IF NOT EXISTS calls(day TEXT, who TEXT)")
+        self.db.execute("DELETE FROM calls WHERE day<?", (day,))
+        total = self.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
+        mine = self.db.execute("SELECT COUNT(*) FROM calls WHERE who=?", (tag,)).fetchone()[0]
+        ok = total < per_day and mine < per_number
+        if ok:
+            self.db.execute("INSERT INTO calls VALUES(?,?)", (day, tag))
+        self.db.commit()
+        return ok
+
     def _day_range(self, day: date):
         a = datetime.combine(day, time(0, 0), TZ)
         return a.isoformat(), (a + timedelta(days=1)).isoformat()

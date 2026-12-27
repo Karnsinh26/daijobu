@@ -248,6 +248,8 @@ class OwnerDesk:
         if kind == "changed":
             self.last = a["start"]
             return await self.to_owner(f"🔁 Changed by the customer\n{a['name']} · {a['service']}\nfrom {nice(datetime.fromisoformat(a['old']))}\nto {when}{self._phone(a)}")
+        if kind == "check_name":
+            return await self.to_owner(f"❓ Please check the spelling of this name with the customer\n{a['name']} · {a['service']}\n{when}{self._phone(a)}")
         if kind == "renamed":
             self.last = a["start"]
             return await self.to_owner(f"✏️ Name corrected by the customer\n{a['old']} → {a['name']}\n{a['service']} · {when}{self._phone(a)}")

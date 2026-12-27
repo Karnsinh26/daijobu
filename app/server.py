@@ -154,6 +154,11 @@ async def twiml(request: Request):
     host = os.getenv("PUBLIC_HOST") or request.headers["host"]
     form = dict(parse_qsl((await request.body())[:20000].decode("utf-8", "replace")))
     view = form.get("view", "")          # the call page's own code: it comes back to us in the "setup" message
+    if form.get("CallSid"):
+        who = form.get("To") if form.get("Direction", "").startswith("outbound") else form.get("From")
+        if not book.allow_call(who or "unknown", MAX_CALLS_PER_DAY, MAX_CALLS_PER_NUMBER):
+            log("(call refused: today's limit is reached)")
+            return Response("<Response><Say>Thank you for calling. Our demo line has reached its limit for today. Please try again tomorrow.</Say><Hangup/></Response>", media_type="text/xml")
     return Response(relay_xml(host, view), media_type="text/xml")
 
 
@@ -412,7 +417,9 @@ async def ws(socket: WebSocket):
                 continue
             log("--- call started ---")
             emit({"type": "start", "greeting": GREETING})
-            agent = Agent(book, caller=msg.get("from", "unknown"), on_language=switch)
+            # When Daijobu calls somebody, "from" is our own number and the customer is in "to"
+            who = msg.get("to") if str(msg.get("direction", "")).startswith("outbound") else msg.get("from")
+            agent = Agent(book, caller=who or "unknown", on_language=switch)
             if hasattr(agent, "live_call"):
                 agent.live_call = True
                 agent.on_tool = lambda n, a, r: log(f"   TOOL {n} {a.get('day', '')} {a.get('time', '')} -> "
@@ -475,6 +482,8 @@ tr[class^=cancelled] td{{color:#999;text-decoration:line-through}}</style>
 <table><tr><th>Name</th><th>Phone</th><th>Reason</th><th>Language</th></tr>{calls or "<tr><td colspan=4>Nobody</td></tr>"}</table>"""
 
 
+MAX_CALLS_PER_DAY = int(os.getenv("MAX_CALLS_PER_DAY", "40"))
+MAX_CALLS_PER_NUMBER = int(os.getenv("MAX_CALLS_PER_NUMBER", "8"))
 MAX_CALL_SECONDS = int(os.getenv("MAX_CALL_SECONDS", "300"))   # protects the Twilio credit
 
 

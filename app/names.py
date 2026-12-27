@@ -57,12 +57,14 @@ def spelled(text: str) -> str:
     m = re.search(r"(?<![A-Za-z'’])(?:[A-Za-z][\s,.\-]+){2,}[A-Za-z](?![A-Za-z])", text)
     if m:
         return re.sub(r"[^A-Za-z]", "", m[0]).capitalize()
-    run, best = "", ""
+    runs = [""]
     for w in re.split(r"[\s,.।\-]+", unicodedata.normalize("NFC", text)):
-        run = run + _LETTERS[w] if w in _LETTERS else ""
-        best = max(best, run, key=len)
-    if len(best) >= 3:
-        return best.capitalize()
+        if w in _LETTERS:
+            runs[-1] += _LETTERS[w]
+        elif runs[-1]:
+            runs.append("")              # "के ए आर ए एन करन डी ई एस ए आय": two words, each spelled
+    if any(len(r) >= 3 for r in runs):
+        return " ".join(r.capitalize() for r in runs if len(r) >= 3)
     # The Hindi engine joins the letters: "मेरे नाम का spelling ZAYDANKHAN", or just "ZAYDAN."
     caps = re.findall(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])", text)
     if caps and (re.search(r"spell|स्पेल", text, re.I) or re.fullmatch(r"\W*[A-Z]{3,}(?:\s+[A-Z]{3,})*\W*", text)):
@@ -70,14 +72,55 @@ def spelled(text: str) -> str:
     return ""
 
 
+def _heard(text: str) -> list[str]:
+    """The ordinary words, without the spelled letters."""
+    return [w for w in _words(re.sub(r"[?!।;:]", " ", text)) if unicodedata.normalize("NFC", w) not in _LETTERS and not re.fullmatch(r"[a-z]", w)]
+
+
+def _same_sound(a: str, b: str) -> bool:
+    return len(_sound(a)) > 1 and _sound(a) == _sound(b)
+
+
 def split_spelling(name: str, texts: list[str]) -> str:
-    """"Zaydankhan" -> "Zaydan Khan", when the caller also said both words ("ज़ेदान खान")."""
-    heard = _words(re.sub(r"[?!।;:]", " ", " ".join(texts)))
+    """"Zaydankhan" -> "Zaydan Khan", "Arandesai" -> "Aran Desai", when the caller also said the last word."""
+    heard = _heard(" ".join(texts))
     if " " not in name:
         for k in range(len(name) - 3, 2, -1):
-            if any(_fits(name[k:].lower(), b) and _fits(name[:k].lower(), a) for a, b in zip(heard, heard[1:])):
+            first, last = name[:k].lower(), name[k:].lower()
+            if any(_fits(last, b) and _fits(first, a) for a, b in zip(heard, heard[1:])) or (len(last) > 3 and any(_same_sound(last, h) for h in heard)):
                 return f"{name[:k]} {name[k:].capitalize()}"
     return name
+
+
+def understand(name: str, now: str, texts: list[str], known: list[str]) -> str:
+    """Letters get lost on a phone line. On 27 December "Karan Desai" was spelled five times and arrived as
+    "arandesai", "desaij" and "erendesai". The words the caller also says, and what they spelled before, settle it."""
+    said_now, said, out = _heard(now), _heard(" ".join(texts)), []
+    for r in split_spelling(name, texts).lower().split():
+        if len(r) > 4 and any(_same_sound(r[:-1], h) for h in said) and not any(_same_sound(r, h) for h in said):
+            r = r[:-1]                                                             # one letter too many
+        for k in (k.lower() for k in reversed(known)):
+            lost = r != k and r in k and len(k) - len(r) <= 2                      # "aran", after "karan"
+            wrong = (any(_same_sound(k, h) for h in said_now) and not any(_same_sound(r, h) for h in said_now)
+                     and abs(len(k) - len(r)) <= 2 and SequenceMatcher(None, r, k).ratio() >= .4)      # "eren", while saying करन
+            if r == k or lost or wrong:
+                r = k
+                break
+        out.append(r.capitalize())
+    return " ".join(out)
+
+
+_NOT_NAMES = set("है हैं हूँ हूं आहे आहेत हे नाव नाम माझं माझे माझा मेरा मेरे मी मैं बोल बोलतोय बोलतेय बोल रहा रही से का के की को पर और आणि स्पेलिंग फक्त नाही नहीं जी सर मॅडम "
+                 "is my name spelling spelled spelt and the here speaking please for at on it its dental checkup check-up मतलब म्हणजे साठी साठ".split())
+
+
+def surname_too(first: str, text: str) -> str:
+    """"करन देसाई" when only "Karan" was passed on, else ''."""
+    heard = _heard(text)
+    for a, b in zip(heard, heard[1:]):
+        if _fits(first.lower(), a) and b not in _NOT_NAMES and not _fits(first.lower(), b) and len(_sound(b)) > 1 and not b[0].isdigit():
+            return f"{a} {b}"
+    return ""
 
 
 def corrected(old: str, new: str) -> str:
