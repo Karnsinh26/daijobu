@@ -45,6 +45,52 @@ def was_said(name: str, texts: list[str]) -> bool:
     return any(_fits(w, h) for w in words for h in heard)
 
 
+# Letters as Hindi and Marathi speech recognition may write them: "ज़ेड ए वाय डी ए एन"
+_LETTERS = {"ए": "a", "बी": "b", "सी": "c", "डी": "d", "ई": "e", "इ": "e", "एफ": "f", "जी": "g", "एच": "h", "आई": "i", "आय": "i", "जे": "j", "के": "k", "एल": "l", "एम": "m", "एन": "n",
+            "ओ": "o", "पी": "p", "क्यू": "q", "आर": "r", "एस": "s", "टी": "t", "यू": "u", "वी": "v", "व्ही": "v", "डब्ल्यू": "w", "एक्स": "x", "वाई": "y", "वाय": "y",
+            "ज़ेड": "z", "जेड": "z", "झेड": "z", "झेड्": "z"}
+_LETTERS = {unicodedata.normalize("NFC", k): v for k, v in _LETTERS.items()}
+
+
+def spelled(text: str) -> str:
+    """"z a y d a n", "Z-A-Y-D-A-N", "ज़ेड ए वाय डी ए एन" or "my spelling is ZAYDAN" -> "Zaydan". Empty when nothing was spelled."""
+    m = re.search(r"(?<![A-Za-z'’])(?:[A-Za-z][\s,.\-]+){2,}[A-Za-z](?![A-Za-z])", text)
+    if m:
+        return re.sub(r"[^A-Za-z]", "", m[0]).capitalize()
+    run, best = "", ""
+    for w in re.split(r"[\s,.।\-]+", unicodedata.normalize("NFC", text)):
+        run = run + _LETTERS[w] if w in _LETTERS else ""
+        best = max(best, run, key=len)
+    if len(best) >= 3:
+        return best.capitalize()
+    # The Hindi engine joins the letters: "मेरे नाम का spelling ZAYDANKHAN", or just "ZAYDAN."
+    caps = re.findall(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])", text)
+    if caps and (re.search(r"spell|स्पेल", text, re.I) or re.fullmatch(r"\W*[A-Z]{3,}(?:\s+[A-Z]{3,})*\W*", text)):
+        return " ".join(c.capitalize() for c in caps if c not in ("YES", "SPELLING"))
+    return ""
+
+
+def split_spelling(name: str, texts: list[str]) -> str:
+    """"Zaydankhan" -> "Zaydan Khan", when the caller also said both words ("ज़ेदान खान")."""
+    heard = _words(re.sub(r"[?!।;:]", " ", " ".join(texts)))
+    if " " not in name:
+        for k in range(len(name) - 3, 2, -1):
+            if any(_fits(name[k:].lower(), b) and _fits(name[:k].lower(), a) for a, b in zip(heard, heard[1:])):
+                return f"{name[:k]} {name[k:].capitalize()}"
+    return name
+
+
+def corrected(old: str, new: str) -> str:
+    """The caller corrected one word ("Zaydan") of a longer name ("Zedan Khan"): keep the rest."""
+    o, n = old.split(), new.split()
+    if len(n) == 1 and len(o) > 1 and len(n[0]) > len(o[-1]) + 1 and n[0].lower().endswith(o[-1].lower()):      # "Zaydankhan"
+        return f"{n[0][:-len(o[-1])].capitalize()} {o[-1]}"
+    if len(n) != 1 or len(o) < 2:
+        return new.strip()
+    best = max(range(len(o)), key=lambda i: SequenceMatcher(None, _sound(to_devanagari(o[i])), _sound(to_devanagari(n[0]))).ratio())
+    return " ".join([*o[:best], n[0], *o[best + 1:]])
+
+
 def same_person(said: str, booked: str) -> bool:
     """Every word the caller said must fit a word of the booked name. A first name alone is enough here,
     because callers must also know the day and the time of the booking."""

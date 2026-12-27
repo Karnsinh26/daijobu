@@ -7,7 +7,7 @@ from google.genai import types
 from .booking import SLOT_MINUTES, SERVICES, AppointmentBook, parse_day, parse_time
 from .prompt import CALL_LANGS, LANGS, system_prompt
 from . import langid, speech
-from .names import same_person, was_said
+from .names import corrected, same_person, spelled, split_spelling, was_said
 from .business import FALLBACK_LINE, NAME, TZ
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -59,6 +59,13 @@ TOOLS = types.Tool(function_declarations=[
             "old_day": {"type": "string"}, "old_time": {"type": "string", "description": "24-hour HH:MM"},
             "new_day": {"type": "string"}, "new_time": {"type": "string", "description": "24-hour HH:MM"}, "caller_confirmed": {"type": "boolean"}},
             "required": ["old_day", "old_time", "new_day", "new_time"]}),
+    types.FunctionDeclaration(name="correct_name", description="The caller says the NAME on their existing booking is wrong or misspelled. Changes only the name; day and time stay. "
+        "Never cancel or rebook for this.",
+        parameters={"type": "object", "properties": {"day": {"type": "string"}, "time": {"type": "string", "description": "24-hour HH:MM"},
+            "name": {"type": "string", "description": "the name on the booking now, in English letters"},
+            "new_name": {"type": "string", "description": "the right full name in English letters, exactly as the caller spelled it"},
+            "name_in_caller_script": {"type": "string", "description": "the right name as people write it in the caller's language"}},
+            "required": ["day", "time", "new_name"]}),
     types.FunctionDeclaration(name="cancel_booking", description="Two steps: first call with caller_confirmed=false to get the read-back and ask 'are you sure?'; after the caller says yes in a later message, call again with caller_confirmed=true.",
         parameters={"type": "object", "properties": {"name": {"type": "string"}, "day": {"type": "string"}, "time": {"type": "string", "description": "24-hour HH:MM"},
             "caller_confirmed": {"type": "boolean"}},
@@ -116,7 +123,7 @@ SPEAK_TO = re.compile(r"\bwant to (?:talk|speak) (?:to|with) (?!a\b|an\b|the\b|y
 # She says the owner will be asked. True only if a message really went to the owner.
 PROMISE = re.compile(r"\b(i'?ll|i will|let me) (ask|tell|inform|check with|contact|pass)\b.{0,25}\b(owner|doctor|team)|get back to you|call you back|"
                      r"(मालक|ओनर|डॉक्टर)\S*\s.{0,25}(पूछ|विचार|बता|सांग|कळव)|preguntar\S* al dueño|demanderai au propriétaire|オーナーに(確認|聞)", re.I)
-FAREWELL = re.compile(r"\bbye\b|goodbye|have a (good|nice|great) day|अलविदा|आपका दिन शुभ|दिवस शुभ", re.I)
+FAREWELL = re.compile(r"\bbye\b|goodbye|have a (good|nice|great) day|अलविदा|दिन शुभ|दिवस शुभ|adiós|au revoir|auf wiederhören|auf wiedersehen|tschüss|arrivederci|até logo|tchau|до свидания|さようなら|tot ziens|do widzenia", re.I)
 # Words that are Marathi and never Hindi: they settle it when speech-to-text mixes the two
 MARATHI_ONLY = re.compile(r"(?<!\S)(आहे|आहेत|मला|माझ\S*|तुम्ह\S*|कोणत\S*|नाही|पाहिजे|होय|हवं|हवी|करायच\S*|शकत[ेो]|उद्या|आणि|काय|सांगा)(?=\s|[.?!,]|$)")
 # The caller really wants a person, or asks something only the owner can answer
@@ -125,10 +132,10 @@ OWNER_WORDS = re.compile(r"\b(owner|doctor|dentist|manager|human|person|someone|
 SPEAK_IN = re.compile(r"\b(?:talk|speak)(?:ing)?\s+in\s+(?!a\b|the\b|an\b|detail|private|person|future)\w+", re.I)
 
 # The caller's answer starts with a clear yes ("हां, साढ़े बारह चलेगा") and takes nothing back
-SAID_YES = re.compile(r"^\W*(yes|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|चालेल|चलेगा)(?![\w\u0900-\u097F])", re.I)
+SAID_YES = re.compile(r"^\W*(yes|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|चालेल|चलेगा)(?![\w\u0900-\u097F])", re.I)
 BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako)\b|नहीं|नही|लेकिन|मगर|रुक|बदल|नाही|नको|पण|थांब", re.I)
 
-CANCEL_WORDS = re.compile(r"cancel|रद्द|कैंसल|कॅन्सल|anular|annul|stornier|キャンセル", re.I)
+CANCEL_WORDS = re.compile(r"cancel|delete|remove|won'?t come|can'?t (come|make)|not coming|हटा|डिलीट|नहीं आ (?:सक|पा)|नहीं आऊं|काढून|येऊ शकत नाही|येणार नाही|कॅन्सल|कैंसिल|रद्द|कैंसल|कॅन्सल|anular|annul|stornier|キャンセル", re.I)
 # What a real caller of a clinic talks about, in the languages written with Latin letters. Misheard Hindi has none of it.
 TOPIC = re.compile(r"\b(soy|me llamo|quisiera|quiero|podr[ií]a\w*|once|media|je voudrais|je suis|ich (?:bin|möchte)|vorrei|sono|gostaria|citas?|cit[aá]|dent\w*|diente\w*|muela\w*|revisi[oó]n|mañana|reserv\w*|cancel\w*|hor[ao]s?|lunes|martes|rendez|demain|dents?|contr[oô]l\w*|heures?|"
                    r"termin\w*|zahn\w*|morgen|uhr|consulta\w*|amanh[ãa]|marcar|appuntament\w*|domani|visita|afspraak|tand\w*|wizyt\w*|z[ęe]b\w*|jutro|godzin\w*|"
@@ -149,7 +156,7 @@ def own_name(text: str) -> str:
 
 LIVE_TOOLS = types.Tool(function_declarations=[f for f in TOOLS.function_declarations if f.name != "switch_language"])
 
-TODAY_WORDS = re.compile(r"today|tonight|this (?:morning|afternoon|evening)|\baaj\b|आज|hoy|aujourd|heute|今日|今天|오늘|oggi|hoje|сегодня|bugün|hari ini|hôm nay|วันนี้|vandaag|dzi[sś]|இன்று|ఈరోజు|ఈ రోజు|ಇಂದು|ഇന്ന്", re.I)
+TODAY_WORDS = re.compile(r"today|मुजाज|मुझाज|tonight|this (?:morning|afternoon|evening)|\baaj\b|आज|hoy|aujourd|heute|今日|今天|오늘|oggi|hoje|сегодня|bugün|hari ini|hôm nay|วันนี้|vandaag|dzi[sś]|இன்று|ఈరోజు|ఈ రోజు|ಇಂದು|ഇന്ന്", re.I)
 
 def full_code(value) -> str | None:
     """The model sometimes writes "mr" or "Marathi" instead of "mr-IN". Returns the code we use, or None."""
@@ -189,6 +196,9 @@ class Agent:
         self.langs_used = {"en-IN", "en-US", "en-GB"}
         self.pending_lang = None
         self.last_heard = (None, 0)
+        self.cancel_doubted = False
+        self.spelling = ""          # the name as the caller spelled it, letter by letter
+        self.day_asked = False      # she already asked "which day?" because nobody had said "today"
         self.doubted = set()        # names the caller doesn't seem to have said
         self.owner_told = -1        # turn in which a message really went to the owner
         self.asked_language = -1    # turn in which she asked "which language?"
@@ -258,14 +268,19 @@ class Agent:
                     self.refused_turn = self.turn
                 return r
             if name == "book_appointment" and self.live_call and parse_day(a.get("day", "")) == datetime.now(TZ).date() \
-                    and not TODAY_WORDS.search(" ".join(self.user_texts)):
+                    and not self.day_asked and not TODAY_WORDS.search(" ".join(self.user_texts)) and not self._said_today():
+                # Once only. On 26 December "मुझे आज" was heard as "मुजाज" and she asked for the day nine times. From the
+                # second time on, the read-back names the day and the caller's yes decides.
+                self.day_asked = True
                 return {"booked": False, "instruction": "The caller never said 'today'. Ask which day they want (in their language) before booking."}
             if name == "book_appointment":
                 if a["name"].strip().lower() in ("", "visitor", "caller", "guest", "unknown", "访客", "客人", "customer"):
                     return {"booked": False, "instruction": "Ask the caller for their name first, then read back the details."}
-                if self.live_call and a["name"] not in self.doubted and not was_said(a["name"], [*self.user_texts, self.last_user]):
+                if self.live_call and not self.spelling and a["name"] not in self.doubted and not was_said(a["name"], [*self.user_texts, self.last_user]):
                     self.doubted.add(a["name"])        # once: a spelled-out name can be right without matching
                     return {"booked": False, "instruction": f"The caller did not say the name {a['name']}. Ask for their name. Only if they really gave it, call this again."}
+                if self.live_call and self.spelling:       # letters the caller spelled win over what the model heard
+                    a["name"] = corrected(a["name"], self.spelling)
                 d, t = parse_day(a["day"]), parse_time(a["time"])
                 key = (a["name"].strip().lower(), a["service"], d.isoformat(), t.strftime("%H:%M"))
                 if t not in self.book.slots_for(d):
@@ -284,8 +299,9 @@ class Agent:
                 if not gate_ok and self.live_call and self._read_back_earlier(t) and SAID_YES.search(self.last_user) and not BUT_NO.search(self.last_user):
                     gate_ok = a["caller_confirmed"] = True      # we asked about this time and they said yes: don't ask again
                 if not a.get("caller_confirmed") or not gate_ok:
-                    if not a.get("caller_confirmed") and self.said and self.said[-1][0] == self.turn - 1 and self._read_back_earlier(t) \
-                            and any(p in self.said[-1][1] for p in self._time_pats(t)):
+                    if not a.get("caller_confirmed") and not a.get("name_corrected") and self.said and self.said[-1][0] == self.turn - 1 and self._read_back_earlier(t) \
+                            and any(p in self.said[-1][1] for p in self._time_pats(t)) \
+                            and (not self.live_call or was_said(a["name"], [self.said[-1][1]])):      # without the name it was no read-back
                         # we asked this in our last reply without using the tool; don't ask the same thing twice
                         return {"booked": False, "time_is_free": True, "status": "already_read_back",
                                 "instruction": "You read this time back in your last reply. If the caller's latest message is a clear yes, call book_appointment again NOW with the same details and caller_confirmed=true. If it is not a clear yes, answer what they said instead."}
@@ -293,6 +309,9 @@ class Agent:
                     when = f"{d.strftime('%A %d %B')} at {t.strftime('%-I:%M %p')}"
                     if self.live_call:
                         self.quick = speech.read_back(self.lang, self._spoken_name(a), a["service"], d, t, self.cancelled_turn == self.turn)
+                        if self.quick and self.spelling:       # they spelled it: let them hear the letters before we book
+                            fixed = next((w for w in a["name"].split() if self.spelling.lower().startswith(w.lower())), "")
+                            self.quick = self.quick.replace(",", f", {'-'.join(fixed.upper())},", 1) if fixed else self.quick
                     return {"booked": False, "time_is_free": True, "status": "needs_caller_confirmation",
                             "read_back": f"{a['name']}, {a['service']}, {when}",
                             "instruction": "This time IS FREE; it only waits for the caller's yes. Never say it is taken. In ONE question, read ALL of these details back in the caller's language (name, service, day AND time, with the time in digits) and ask if everything is right. Don't check the name on its own. Do not say it is booked yet."}
@@ -308,6 +327,38 @@ class Agent:
                 return self._find(a)
             if name == "change_booking":
                 return self._change(a)
+            if name == "correct_name":
+                d, t = parse_day(a["day"]), parse_time(a["time"])
+                mine = [b for b in self._my_bookings(a.get("name", ""), d, t) if (b["day"], b["time"]) == (d.isoformat(), f"{t:%H:%M}")]
+                waiting = self.pending[0] if self.pending and len(self.pending[0]) == 4 else None
+                if waiting and waiting[2:] == (d.isoformat(), f"{t:%H:%M}"):      # not booked yet: read it back again with the right name
+                    self.pending = None
+                    return await self._run_tool("book_appointment", {"name": corrected(waiting[0].title(), self.spelling or a["new_name"]), "service": waiting[1], "day": a["day"],
+                                                                     "time": a["time"], "name_corrected": True, "name_in_caller_script": a.get("name_in_caller_script", "")})
+                if not mine and self.live_call and "book_appointment" not in self.tool_log and t in self.book.slots_for(d):
+                    return {"corrected": False, "instruction": "Nothing is booked yet, so there is nothing to correct. Don't say that no booking was found. "
+                                                               f"Call book_appointment NOW with the name {self.spelling or a['new_name']} and caller_confirmed=false."}
+                if not mine:
+                    return {"corrected": False, **self._not_found()}
+                old, now = mine[0]["name"], spelled(self.last_user) and (self.spelling or spelled(self.last_user))
+                if self.live_call and not now and (self.spelling or not was_said(a["new_name"], [self.last_user])):
+                    # They spelled it before, or only said "that's wrong": never guess a new spelling
+                    self.quick = speech.ask_spelling(self.lang, old)
+                    return {"corrected": False, "name_on_booking": old, "instruction": f"Say the booking has the name {old}, letter by letter, and ask them to spell it if that is wrong. Don't change it by guessing."}
+                new = corrected(old, now or a["new_name"])
+                if new.casefold() == old.casefold():
+                    return {"corrected": False, "name_on_booking": old, "instruction": f"The booking already says {old}. Ask them to spell the right name letter by letter. Don't offer to cancel."}
+                self.pending = None
+                if not self.book.rename(datetime.combine(d, t, TZ).isoformat(), new):
+                    return {"corrected": False, "instruction": "Say it didn't work and ask them to repeat the name."}
+                if self.live_call:
+                    self.quick = speech.name_fixed(self.lang, new, next((w for w in new.split() if w not in old.split()), new.split()[0]), self._spoken_name({"name": new, "name_in_caller_script": a.get("name_in_caller_script", "")}))
+                return {"corrected": True, "name_on_booking": new, "instruction": "Say the corrected name, spell the changed part once, and ask if there is anything else."}
+            if name == "cancel_booking" and self.live_call and self.lang[:2] in ("en", "hi", "mr") and not self.cancel_doubted \
+                    and not CANCEL_WORDS.search(" ".join([*self.user_texts, self.last_user, *(x for _, x in self.said[-1:])])) \
+                    and not (self.pending and self.pending[0][0] == "cancel"):
+                self.cancel_doubted = True         # 27 December: "fix the spelling" was answered with "shall I cancel it?"
+                return {"cancelled": False, "instruction": "The caller never asked to cancel, so don't mention cancelling. If the NAME is wrong use correct_name; if they want another time use change_booking; otherwise ask what they need."}
             if name == "cancel_booking":
                 d, t = parse_day(a["day"]), parse_time(a["time"])
                 key = ("cancel", d.isoformat(), t.strftime("%H:%M"))
@@ -415,7 +466,8 @@ class Agent:
     def _spoken_name(self, a) -> str:
         """The name in the script of the voice that will say it: a Hindi voice says "रूपाली" better than "Rupali"."""
         own = (a.get("name_in_caller_script") or "").strip()
-        return own if own and script_of(own) == LANG_SCRIPT.get(self.lang, "latin") else a["name"].strip()
+        # "ZAYDAN मतलब वेदांत": the misheard word must not be said for a name that was spelled out
+        return own if own and script_of(own) == LANG_SCRIPT.get(self.lang, "latin") and (script_of(own) != "devanagari" or same_person(own, a["name"])) else a["name"].strip()
 
     @staticmethod
     def _both_clocks(t) -> str:
@@ -539,7 +591,7 @@ class Agent:
         raise last
 
     # ---- barge-in support -------------------------------------------------
-    SIDE_EFFECTS = {"book_appointment", "cancel_booking", "change_booking", "request_owner_callback", "end_call"}
+    SIDE_EFFECTS = {"book_appointment", "cancel_booking", "change_booking", "correct_name", "request_owner_callback", "end_call"}
 
     @staticmethod
     def _time_pats(t):
@@ -557,6 +609,12 @@ class Agent:
         said = lambda text: any(p in text for p in pats) or (t.minute == 0 and str(t.hour % 12 or 12) in re.findall(hour, text))
         plain = str.maketrans("०१२३४५६७८९", "0123456789")
         return any(turn < self.turn and one_time(x) and said(x) for turn, text in self.said for x in [text.translate(plain)])
+
+    def _said_today(self) -> bool:
+        """The caller already heard us say "today" (or today's date) and went on with the booking."""
+        now = datetime.now(TZ)
+        date_ = re.compile(rf"(?<!\d){now.day}(?!\d)\s*(?:{now:%B}|{'|'.join(m[now.month - 1] for m in speech.MONTHS.values())})", re.I)
+        return any(turn < self.turn and (TODAY_WORDS.search(x) or date_.search(x)) for turn, x in self.said)
 
     def _booking_pending(self, turn) -> bool:
         """A booking (not a cancellation, which also uses self.pending) was read back in this turn."""
@@ -621,6 +679,17 @@ class Agent:
         # "सनराइज डेंटल क्लिनिक (Sunrise Dental Clinic)" would be read aloud twice: say the name once
         out = re.sub(rf"(?:सनरा\S*\s+डें\S*\s+क्लि\S*\s*)?\(\s*{re.escape(NAME)}\s*\)", NAME, out)
         out = own_name(out)
+        out = re.sub(rf"{re.escape(NAME)}(?:[\s,(–-]+{re.escape(NAME)}\)?)+", NAME, out)      # once in Latin and once in Hindi letters
+        out = speech.say_dates(self.lang, out)
+        if self.live_call:
+            if self.lang == "hi-IN" and not speech.HERSELF.search(" ".join(self.user_texts)):
+                out = speech.polite_you(out)
+            if self.turn > 2:
+                out = speech.no_second_welcome(out, NAME)
+            if (not self.ended and FAREWELL.search(out) and not out.rstrip().endswith("?") 
+                    and ((self.said and speech.ANYTHING_ELSE.search(self.said[-1][1])) or speech.goodbye(self.lang, self.last_user))):
+                self.ended = True            # she said goodbye herself: hang up, don't ask "are you there?" later
+                self.tool_log.append("end_call")
         out = re.sub(r"(?<!\w)'([^'\n]{2,40})'(?!\w)", r"\1", out)      # 'Dental check-up' -> no quote marks
         if self.live_call and self.lang[:2] in ("hi", "mr"):    # one Telugu letter in a Hindi name makes the voice stumble
             out = speech.to_devanagari(out)
@@ -755,6 +824,8 @@ class Agent:
             user_text = MARATHI_MISHEARD.sub("मराठी", user_text)
             user_text = MARATHI_ENGLISH.sub("speak in Marathi", user_text)
             user_text = self._indian_letters(user_text)
+            if self.lang[:2] in ("hi", "mr"):
+                user_text = speech.fix_heard(user_text)
             self.last_user = self.user_texts[-1] = user_text
         odd = ""
         if self.live_call and self.lang[:2] in ("en", "hi", "mr") and speech.has_other_indic(user_text) and langid.size(user_text) < 6:
@@ -772,6 +843,9 @@ class Agent:
                 await self._run_tool("end_call", {})
                 self.history.append(types.Content(role="model", parts=[types.Part(text=bye)]))
                 return bye
+        if self.live_call and spelled(user_text):
+            self.spelling = split_spelling(spelled(user_text), self.user_texts)
+            note = f"{note}\n(system: they spelled a name: {self.spelling}. Use exactly this spelling. If it is for a booking already made, call correct_name now.)".strip()
         if self.live_call:
             note = f"{note}\n{speech.half_times(self.lang, user_text)}".strip()
         if odd:

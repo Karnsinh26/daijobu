@@ -32,6 +32,21 @@ def day_name(lang: str, d: date) -> str:
     return f"{first} {d.day} " + (f"{d:%B}" if lang == "en" else f"{MONTHS[lang][d.month - 1]} " + ("को" if lang == "hi" else "रोजी"))
 
 
+def say_dates(code: str, text: str) -> str:
+    """Nobody says "2026-12-26" on the phone."""
+    lang = code.split("-")[0]
+
+    def plain(m):
+        try:
+            d = date.fromisoformat(m[1])
+        except ValueError:
+            return m[0]
+        if lang in NEAR:
+            return day_name(lang, d) + (" " if m[2] else "")
+        return (f"{d.month}/{d.day}" if lang in ("ja", "ko") else f"{d.day}/{d.month}") + (m[2] or "")
+    return re.sub(r"\s{2,}", " ", re.sub(r"(?<!\d)(\d{4}-\d\d-\d\d)(?!\d)(\s*(?:को|रोजी)(?:\s|$))?", plain, text)).strip()
+
+
 def when(lang: str, d: date, t: time) -> str:
     return day_name(lang, d) + (" at " if lang == "en" else " ") + clock(lang, t)
 
@@ -129,8 +144,53 @@ def not_caught(code: str) -> str:
     return NOT_CAUGHT.get(code.split("-")[0], NOT_CAUGHT["en"])
 
 
+# ---- Hindi and Marathi as the many-language engine really wrote it (26 and 27 December)
+def fix_heard(text: str) -> str:
+    text = re.sub(r"^\W*(?:much[ao]s?|मुजाज|मुझाज)\s+(?=[\u0900-\u097F]|dental|check)", "मुझे आज ", text, flags=re.I)
+    text = re.sub(r"\b(?:dead|ded|dedh|date)\s+(?=बजे|baje)", "डेढ़ ", text, flags=re.I)
+    return text.replace("बजाना है", "बजे आना है")
+
+
+HERSELF = re.compile(r"(?:ती|रही|गई)\s+(?:हूं|हूँ)|[ूँंउऊ]+गी(?![\u0900-\u097F])")      # the caller speaks of herself: "चाहती हूँ", "आऊंगी"
+
+
+def polite_you(text: str) -> str:
+    """She mixed up her own form with the caller's: "क्या आप चाहेंगी?" to a man. आप + चाहेंगे / सकते हैं is right for everyone."""
+    def one(m):
+        x = m[0]
+        if not re.search(r"(?<![\u0900-\u097F])आप(?![\u0900-\u097F])", x):
+            return x
+        x = re.sub(r"ेंगी(?![\u0900-\u097F])", "ेंगे", x)
+        return re.sub(r"(त|रह)ी(?=\s+हैं)", lambda k: k[1] + ("े"), x)
+    return re.sub(r"[^।.?!]+[।.?!]*", one, text)
+
+
+def no_second_welcome(text: str, clinic: str) -> str:
+    """"नमस्ते! Sunrise Dental Clinic में आपका स्वागत है।" in the middle of a call sounds like a new call."""
+    parts = re.findall(r"[^।.?!]+[।.?!]*\s*", text)
+    keep = [p for p in parts if not (clinic in p and re.search(r"स्वागत|welcome|bienvenid|willkommen|bienvenue", p, re.I))]
+    while len(keep) > 1 and len(keep) < len(parts) and re.fullmatch(r"\s*(?:नमस्ते|नमस्कार|hello|hi|hola)\s*[!।.]*\s*", keep[0], re.I):
+        keep = keep[1:]
+    return "".join(keep).strip() or text
+
+
+def ask_spelling(code: str, name: str) -> str | None:
+    letters = ", ".join("-".join(w.upper()) for w in name.split())
+    return {"en": f"The booking says {letters}. If that's wrong, please spell your name slowly, letter by letter. Is it right?",
+            "hi": f"बुकिंग में नाम है {letters}। अगर यह ग़लत है, तो एक-एक अक्षर धीरे-धीरे बताइए। क्या यह सही है?",
+            "mr": f"बुकिंगमध्ये नाव आहे {letters}. चुकीचं असेल तर एक-एक अक्षर हळू सांगा. हे बरोबर आहे का?"}.get(code.split("-")[0])
+
+
+def name_fixed(code: str, name: str, fixed: str, spoken: str) -> str | None:
+    lang = code.split("-")[0]
+    letters = "-".join(fixed.upper())
+    return {"en": f"I've corrected the name to {name}: {letters}. Your booking stays the same. Is there anything else I can help you with?",
+            "hi": f"नाम ठीक कर दिया है: {spoken}, {letters}। बुकिंग का समय वही है। क्या मैं और कोई मदद कर सकती हूँ?",
+            "mr": f"नाव दुरुस्त केलं आहे: {spoken}, {letters}. बुकिंगची वेळ तीच आहे. आणखी काही मदत हवी आहे का?"}.get(lang)
+
+
 # ---- the end of the call
-ANYTHING_ELSE = re.compile(r"anything else[^.?!]*\?\s*$|(?:और कोई|कोई और|और कुछ|कुछ और)[^।?!]*\?\s*$|(?:आणखी|अजून) (?:काही|कोणती)[^.?!]*\?\s*$", re.I)
+ANYTHING_ELSE = re.compile(r"anything else[^.?!]*\?\s*$|(?:और (?:कोई|कुछ|किसी|क्या)|(?:कोई|कुछ|किसी|क्या) और)[^।?!]*\?\s*$|(?:आणखी|अजून) (?:काही|कोणती)[^.?!]*\?\s*$", re.I)
 _ONLY_BYE = re.compile(r"(?:\b(?:no|nope|nothing|else|that'?s all|that is all|it|ok|okay|thanks?|thank you|so much|very much|bye|goodbye)\b|धन्यवाद|शुक्रिया|थँक्स?|थैंक्स?|थँक्यू|थैंक्यू|यू|"
                        r"नहीं|नही|नाही|नको|काही|कुछ|और|आणखी|बस|राहू\s?दे|राहुदे|रहने दो|ठीक है|ठीक आहे|बाय|जी|[\s.,!।?'’-])+", re.I)
 GOODBYE = {"en": "You're welcome. Have a lovely day, goodbye!", "hi": "आपका स्वागत है। आपका दिन शुभ हो, नमस्ते!",
@@ -140,6 +200,10 @@ GOODBYE = {"en": "You're welcome. Have a lovely day, goodbye!", "hi": "आपक
 def goodbye(code: str, text: str) -> str | None:
     """Our goodbye, but only when the caller said nothing except "no / thanks / bye"."""
     done = re.search(r"\b(?:no|nope|nothing|thanks?|thank you|bye|goodbye|that'?s all)\b|धन्यवाद|शुक्रिया|थँक|थैंक|नहीं|नही|नाही|नको|बस|राहू\s?दे|राहुदे|रहने दो|बाय", text, re.I)
+    if code[:2] in ("hi", "mr") and re.match(r"\W*(?:नहीं|नही|नाही|नको|no\b)", text, re.I) and len(text.split()) <= 6:
+        # "नहीं है llenando, ok" was नहीं, धन्यवाद: drop foreign words that mean nothing here, but never a request
+        text = re.sub(r"\b(?!cancel|change|book|time|name|spell|wait|but|sorry|day|date|call|doctor|owner)[a-z\u00c0-\u024f]+\b", "", text, flags=re.I)
+        text = re.sub(r"(?<![\u0900-\u097F])(?:है|हैं|तो|आज|आहे|अब)(?![\u0900-\u097F])", "", text)
     return GOODBYE.get(code.split("-")[0]) if done and _ONLY_BYE.fullmatch(text.strip()) else None
 
 

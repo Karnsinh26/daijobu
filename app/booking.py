@@ -157,6 +157,16 @@ class AppointmentBook:
         self._event("changed", **dict(zip(["name", "phone", "service", "lang"], row)), old=old_start, start=new.isoformat())
         return True
 
+    def rename(self, start: str, name: str) -> bool:
+        """The customer corrects the name on their own booking."""
+        row = self.db.execute("SELECT name, phone, service, lang FROM appts WHERE start=? AND status='booked'", (start,)).fetchone()
+        if not row or not name.strip():
+            return False
+        self.db.execute("UPDATE appts SET name=? WHERE start=? AND status='booked'", (name.strip(), start))
+        self.db.commit()
+        self._event("renamed", name=name.strip(), phone=row[1], service=row[2], lang=row[3], old=row[0], start=start)
+        return True
+
     def _day_range(self, day: date):
         a = datetime.combine(day, time(0, 0), TZ)
         return a.isoformat(), (a + timedelta(days=1)).isoformat()

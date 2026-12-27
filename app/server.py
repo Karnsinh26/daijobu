@@ -123,7 +123,7 @@ HINTS = os.getenv("CALL_HINTS", "Daijobu,Sunrise Dental,Karnsinh,Desai,Rahul,Sha
 # Speech recognition per language, from Twilio's Conversation Relay defaults table.
 # Deepgram added its own models for these during 2026. Twilio's table still lists Google for them, so we ask for
 # Deepgram during the call: if Twilio says no, the call goes on with the old engine and we don't ask again.
-OWN_MODEL = set(os.getenv("DEEPGRAM_OWN_MODEL", "mr,kn,ml").split(","))
+OWN_MODEL = set(os.getenv("DEEPGRAM_OWN_MODEL", "hi,mr,kn,ml").split(","))
 GOOGLE_LONG = {"kn-IN", "ml-IN", "mr-IN"}
 NOVA2 = {"th-TH"}
 
@@ -337,7 +337,7 @@ async def ws(socket: WebSocket):
     async def answer(text: str):
         log_ = getattr(agent, "tool_log", [])
         t0, n0 = time.monotonic(), len(log_)
-        before = {r[3] for r in book.all() if (r[5] or "booked") == "booked"}
+        before = {(r[3], r[0]) for r in book.all() if (r[5] or "booked") == "booked"}
         waiting = asyncio.create_task(say_wait())
         try:
             out = await agent.reply(text)
@@ -354,7 +354,7 @@ async def ws(socket: WebSocket):
         tools = ", ".join(log_[n0:])
         emit({"type": "agent", "text": out, "lang": getattr(agent, "lang", ""), "latency": round(time.monotonic() - t0, 1), "tools": log_[n0:]})
         for r in book.all():
-            if (r[5] or "booked") == "booked" and r[3] not in before:
+            if (r[5] or "booked") == "booked" and (r[3], r[0]) not in before:
                 emit({"type": "booked", "name": r[0], "service": r[2], "start": str(r[3]), "lang": r[4]})
         log(f"AGENT ({time.monotonic()-t0:.1f}s) [{tools}]: {out}")
         await say(out)

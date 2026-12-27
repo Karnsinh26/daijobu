@@ -50,7 +50,7 @@ We set each language to the engine in Twilio's own default table:
 **21 language settings on live calls (18 languages, some with regional variants).** Voices (text-to-speech) use Google.
 
 Marathi, Kannada and Malayalam start on the engine in the table. Once the caller speaks one of them, Daijobu asks Twilio for Deepgram's
-newer single-language model during the call, and goes back by herself if Twilio refuses it or nothing is heard.
+newer single-language model during the call (Hindi too: on our calls the many-language model often wrote Hindi as Spanish), and goes back by herself if Twilio refuses it or nothing is heard.
 
 If speech recognition breaks during a call, `/relay-ended` connects the same call again and she continues with everything she already knew.
 
