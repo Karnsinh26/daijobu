@@ -308,3 +308,35 @@ def test_voicemail_gets_a_short_message_without_details(env, said):
 @pytest.mark.parametrize("said", ["He is not available", "वो उपलब्ध नहीं हैं", "हो बोलतोय", "Can I take a message?", "Hello, who is this?"])
 def test_a_person_is_not_a_machine(said):
     assert not outcall.is_machine(said)
+
+
+@pytest.mark.parametrize("said", ["Yes, but you spell my spelling wrong, by the way.", "हाँ, लेकिन मेरा नाम गलत लिखा है", "हो, पण नाव चुकीचं आहे", "Yes, but who told you my name?", "Yes, but quickly please"])
+def test_yes_but_is_still_them(env, said):
+    job, a = on_phone(env)
+    assert a._outcall(said)[0] == job.proposal and not job.result
+
+
+@pytest.mark.parametrize("said", ["Yes, but he is not here", "हाँ, लेकिन वो घर पर नहीं हैं"])
+def test_yes_but_not_here_is_somebody_else(env, said):
+    job, a = on_phone(env)
+    assert a._outcall(said)[0] != job.proposal
+
+
+def test_call_again_after_a_cancel(env):
+    booked(env)
+    assert "haven't phoned" in env.say("call again")
+    env.say("cancel karnsinh"); env.say("yes")
+    job = env.rung[0]
+    job.result = "wrong_person"
+    assert "call again" in outcall.finish(job, "completed", env.book)
+    assert "Phone Karnsinh Desai again" in env.say("call again") and len(env.rung) == 1
+    env.say("yes")
+    assert len(env.rung) == 2 and env.rung[1].kind == "cancel" and env.rung[1].proposal and env.rung[1].phase == "who"
+
+
+def test_call_again_after_a_move(env):
+    booked(env)
+    env.say("move karnsinh to 5 pm"); env.say("yes")
+    outcall.finish(env.rung[0], "no-answer", env.book)
+    env.say("call him again"); env.say("yes")
+    assert len(env.rung) == 2 and env.rung[1].new == env.rung[0].new and start_of(env) == "15:00"

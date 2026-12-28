@@ -63,11 +63,36 @@ def was_said_strict(name: str, text: str) -> bool:
     return any(_fits(w, h) for w in _words(name) if len(_sound(w)) > 2 for h in _heard(text))
 
 
+def _letter_groups(text: str) -> str:
+    """Single letters, as separate words where the caller made a stop: "s I. K e r n s I n h. D e s a I" is not "Sikernsinhdesai"
+    (28 December). Two pieces of one name ("k a r n. S I n h, Karnsinh") are joined when the whole word was also said."""
+    groups = []
+    for m in re.finditer(r"(?<![A-Za-z'’])(?:[A-Za-z][\s,.\-]+)*[A-Za-z](?![A-Za-z'’])", text):
+        gaps = re.findall(r"(?<=[A-Za-z])[\s,.\-]+(?=[A-Za-z])", m[0])
+        stops = [g for g in gaps if re.search(r"[.,]", g)]
+        parts = re.split(r"[.,]\s*", m[0]) if stops and len(stops) <= len(gaps) / 2 else [m[0]]      # "S. A. N. J" has a stop after every letter
+        groups += [g for g in (re.sub(r"[^A-Za-z]", "", p).lower() for p in parts) if g and g != "a"]
+    heard, out, i = [w for w in _heard(text) if len(_sound(w)) > 1], [], 0
+    while i < len(groups):
+        g = groups[i]
+        if i + 1 < len(groups):
+            both = g + groups[i + 1]
+            score = lambda x: max((SequenceMatcher(None, _sound(x), _sound(h)).ratio() for h in heard), default=0)
+            if len(both) > 3 and score(both) >= .8 and score(both) > max(score(g), score(groups[i + 1])):
+                out.append(both)
+                i += 2
+                continue
+        if len(g) >= 3:
+            out.append(g)
+        i += 1
+    return " ".join(w.capitalize() for w in dict.fromkeys(out))
+
+
 def spelled(text: str) -> str:
     """"z a y d a n", "Z-A-Y-D-A-N", "ज़ेड ए वाय डी ए एन" or "my spelling is ZAYDAN" -> "Zaydan". Empty when nothing was spelled."""
-    m = re.search(r"(?<![A-Za-z'’])(?:[A-Za-z][\s,.\-]+){2,}[A-Za-z](?![A-Za-z])", text)
-    if m:
-        return re.sub(r"[^A-Za-z]", "", m[0]).capitalize()
+    got = _letter_groups(text)
+    if got:
+        return got
     runs = [""]
     for w in re.split(r"[\s,.।\-]+", unicodedata.normalize("NFC", text)):
         if w in _LETTERS:
@@ -78,7 +103,7 @@ def spelled(text: str) -> str:
         return " ".join(r.capitalize() for r in runs if len(r) >= 3)
     # The Hindi engine joins the letters: "मेरे नाम का spelling ZAYDANKHAN", or just "ZAYDAN."
     caps = re.findall(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])", text)
-    if caps and (re.search(r"spell|स्पेल", text, re.I) or re.fullmatch(r"\W*[A-Z]{3,}(?:\s+[A-Z]{3,})*\W*", text)):
+    if caps and (re.search(r"spell|स्पेल", text, re.I) or (re.search(r"\bname\b|नाम|नाव", text, re.I) and max(map(len, caps)) >= 5) or re.fullmatch(r"\W*[A-Z]{3,}(?:\s+[A-Z]{3,})*\W*", text)):
         return " ".join(c.capitalize() for c in caps if c not in ("YES", "SPELLING"))
     return ""
 

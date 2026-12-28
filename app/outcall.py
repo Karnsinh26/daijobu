@@ -152,16 +152,16 @@ def finish(job: Job, status: str, book) -> str:
             f"They may not know yet that {slot(job.old)} is cancelled." if job.kind == "cancel" else f"The booking stays at {slot(job.old)}." + (" You said you're busy then, so please try again later." if job.busy else ""))
     if job.kind == "cancel":
         if status in ("no-answer", "busy", "failed", "canceled"):
-            return f"📵 {name} didn't pick up, so they don't know yet that {slot(job.old)} is cancelled. Please try again later."
-        return f"⚠️ The person who answered was not {name}. {name} doesn't know yet that {slot(job.old)} is cancelled." if job.result == "wrong_person" else \
+            return f"📵 {name} didn't pick up, so they don't know yet that {slot(job.old)} is cancelled. Write 'call again' to try once more."
+        return f"⚠️ The person who answered was not {name}. {name} doesn't know yet that {slot(job.old)} is cancelled. Write 'call again' to try once more." if job.result == "wrong_person" else \
             f"📞 Call with {name} is over. " + ("They know the booking is cancelled." if job.phase == "talk" else "I got no clear answer, so please check with them.")
     if job.result == "agreed":
         return ""
     stay = f"The booking stays at {slot(job.old)}." + (" You said you're busy then, so please call them." if job.busy else "")
     if status in ("no-answer", "busy", "failed", "canceled"):
-        return f"📵 {name} didn't pick up. {stay}\nWrite the same message to try again, or add 'without calling' to move it anyway."
+        return f"📵 {name} didn't pick up. {stay}\nWrite 'call again' to try once more, or repeat your message with 'without calling' to move it anyway."
     if job.result == "wrong_person":
-        return f"⚠️ The person who answered was not {name}, so I said nothing about the booking. {stay}"
+        return f"⚠️ The person who answered was not {name}, so I said nothing about the booking. {stay} Write 'call again' to try once more."
     if not kept:
         return ""                  # moved to another time or cancelled in the call: that news was sent already
-    return f"📞 I spoke with {name}, but they didn't agree to {slot(job.new)}. {stay}" if job.phase == "talk" else f"📞 I called {name}, but got no clear answer. {stay}"
+    return f"📞 I spoke with {name}, but they didn't agree to {slot(job.new)}. {stay}" if job.phase == "talk" else f"📞 I called {name}, but got no clear answer. {stay} Write 'call again' to try once more."

@@ -111,3 +111,28 @@ def test_alo_is_hello(tmp_path, monkeypatch):
 def test_iphone_call_screening(tmp_path, monkeypatch, said):
     a = call(tmp_path, monkeypatch)
     assert SCREENING.search(said) and not outcall.is_machine(said) and "This is Daijobu" in asyncio.run(a.reply(said))
+
+
+@pytest.mark.parametrize("text,want", [
+    ("My name is Karns here s I. K e r n s I n h.", "Kernsinh"), ("K a r n s I n h. D e s a I.", "Karnsinh Desai"), ("My name is k a r n. S I n h, Karnsinh, Karnsinh, d e s a I, Desai.", "Karnsinh Desai"),
+    ("K a r n s I. N h करनसीह.", "Karnsinh"), ("S. A. N. J. A. Y", "Sanjay"), ("S-A-N-J-A-Y", "Sanjay"), ("S, A, N, J, A, Y", "Sanjay"), ("K e r n s I n h, Kernsinh, Kernesia, D E S A I, Desai.", "Kernsinh Desai"),
+    ("My name is करनसिर KARNSINH.", "Karnsinh"), ("I want a dental checkup", ""), ("I need a check up at 5", ""), ("I am John", ""), ("OK YES", ""), ("My name is Rahul", "")])
+def test_letters_in_pieces(text, want):
+    from app.names import spelled
+    assert spelled(text) == want
+
+
+@pytest.mark.parametrize("said", ["K e r n s I n h, Kernsinh, Kernesia, D E S A I, Desai.", "My name is करनसिर KARNSINH.", "My name is संजय जी सिंह"])
+def test_names_never_change_the_language(tmp_path, monkeypatch, said):
+    a = call(tmp_path, monkeypatch)
+    assert asyncio.run(a._hear(said)) == "" and a.lang == "en-IN"
+
+
+def test_noise_is_no_goodbye(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, replies=["Thank you for calling, goodbye!"])
+    book(a); asyncio.run(a.reply("Yes"))
+    a.turn += 1; a.last_user = "Chicken से nut."
+    assert not asyncio.run(a._run_tool("end_call", {}))["ok"]
+    a.stay_on = a.turn + 1
+    out = asyncio.run(a.reply("Chicken से nut."))
+    assert "goodbye" not in out and not a.ended and a.lang == "en-IN"

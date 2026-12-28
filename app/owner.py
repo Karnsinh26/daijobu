@@ -16,6 +16,7 @@ from . import outcall
 YES = re.compile(r"\s*(y|yes|yes please|yep|yeah|ok|okay|sure|confirm|do it|haan?|haa|ho|hoy|हाँ|हां|हा|हो|होय|sí|si|oui|ja|はい)\s*[.!👍]*\s*", re.I)
 NO = re.compile(r"\s*(n|no|nope|don'?t|stop it|leave it|nahi|nahin|nako|नहीं|नही|नाही|नको|non|nein|いいえ)\s*[.!]*\s*", re.I)
 CONFIRM_MINUTES = 10
+AGAIN = re.compile(r"\W*(please )?(call|phone|ring|try)( (him|her|them|the customer))? (again|back|once more)( please)?\W*|\W*(retry|redial)\W*|.*(फिर से|दोबारा|पुन्हा|परत) (कॉल|फोन|फ़ोन).*", re.I)
 NO_CALL = re.compile(r"[\s,]*\b(?:without (?:calling|asking|a call)|don'?t (?:call|phone)(?: (?:him|her|them))?|no call|anyway)\b", re.I)
 BUSY = re.compile(r"\b(busy|not free|not available|can'?t (make|do|come)|occupied)\b|व्यस्त|बिज़ी|बिजी|बिझी|वेळ नाही", re.I)
 LOST = re.compile(r"\W*(i )?(do ?n[o']?t|did ?n[o']?t|dont) (understand|get it|know)\W*|\W*(what|huh|how)\W*|\W*(समझ नहीं आया|समजलं नाही|कळलं नाही)\W*", re.I)
@@ -243,6 +244,7 @@ class OwnerDesk:
         self.choices: list[str] = []          # answers the page can show as buttons
         self.recent: list[str] = []
         self.silent = False
+        self.last_job = None                  # the last customer call, for "call again"
         send = to_owner
 
         async def remember(text):
@@ -304,6 +306,9 @@ class OwnerDesk:
                 return await self.to_owner(self._which_time(moving[1], now, moving[2]))
             return await self.to_owner("No problem. Tell me what you want in your own words, for example: "
                                        "I'm busy at 11, move Rahul to 4 PM. I'll show you the change first and wait for your yes.")
+        if AGAIN.fullmatch(text):
+            self.pending = None
+            return await self.to_owner(self._again(now))
         self.pending = None                  # a new request replaces an unanswered one
         self.silent = bool(NO_CALL.search(text))      # "move it to 5 PM without calling"
         text = NO_CALL.sub("", text) or text
@@ -345,6 +350,29 @@ class OwnerDesk:
     def _note(blocked: str) -> str:
         """Why it is a message and not a phone call, only when that is worth knowing."""
         return f"\n(No phone call: {blocked}.)" if blocked and blocked not in ("not wanted", "phone calls are not set up") else ""
+
+    async def _ring(self, job) -> bool:
+        self.last_job = job
+        return await outcall.start(job, spoken_text)
+
+    def _again(self, now) -> str:
+        """"Call again": the same call as before, if it still makes sense."""
+        j = self.last_job
+        if not j:
+            return "I haven't phoned a customer yet, so there is nobody to call again."
+        b, slot = j.booking, nice(j.old)
+        if j.result == "agreed" or (j.kind == "move" and not self._still_booked(b)):
+            return f"No need: that booking of {b['name']} has already changed. Write 'list tomorrow' to see the latest."
+        if j.kind == "move" and j.new.time() not in self.book.slots_for(j.new.date()):
+            return f"{nice(j.new)} is not free any more. Write the move again with another time."
+        blocked = outcall.why_not(b)
+        if blocked:
+            return f"I can't call {b['name']} now: {blocked}."
+
+        async def go():
+            job = outcall.Job(j.kind, b, new=j.new, busy=j.busy, reason=j.reason, free=self.book.next_free_slots(max(j.old, datetime.now(TZ))) if j.kind == "cancel" else [])
+            return f"📞 I'm phoning {b['name']} again now. I'll tell you how it went." if await self._ring(job) else "The call could not be started. Please try again in a minute."
+        return self._ask(now, f"Phone {b['name']} again " + (f"to say that {slot} is cancelled and offer another time?" if j.kind == "cancel" else f"and ask to move from {slot} to {nice(j.new)}?"), go)
 
     async def _unknown(self, a, bookings, now):
         return "I'm not sure what you want me to do, so I changed nothing.\n\n" + HELP
@@ -407,7 +435,7 @@ class OwnerDesk:
             gone = self.book.mark_unavailable(start, start + timedelta(minutes=30), reason)
             if not blocked:
                 job = outcall.Job("cancel", b, reason=reason, free=self.book.next_free_slots(max(start, datetime.now(TZ))))
-                if await outcall.start(job, spoken_text):
+                if await self._ring(job):
                     return f"✅ Cancelled {b['name']}, {nice(start)}. That time stays closed.\n📞 I'm phoning {b['name']} now in {lang_name(b['lang'])} to say sorry and offer another time."
             return f"✅ Cancelled {b['name']}, {nice(start)}. That time stays closed." + await self._tell([(g, cancel_text(self.book, g, reason)) for g in gone])
         return self._ask(now, f"Cancel {b['name']}, {b['service']}, {nice(start)}?\nI'll keep that time closed and {'write to' if blocked else 'phone'} the customer in {lang_name(b['lang'])}: "
@@ -436,7 +464,7 @@ class OwnerDesk:
             async def ring():
                 if not self._still_booked(b) or new.time() not in self.book.slots_for(new.date()):
                     return f"I didn't call: the booking changed or {nice(new)} was taken in the meantime. Nothing changed."
-                if await outcall.start(outcall.Job("move", b, new=new, busy=busy, reason=a.get("reason") or ""), spoken_text):
+                if await self._ring(outcall.Job("move", b, new=new, busy=busy, reason=a.get("reason") or "")):
                     return f"📞 I'm phoning {b['name']} now in {lang_name(b['lang'])}. The booking stays at {nice(old)} until they say yes. I'll tell you how it went."
                 return "The call could not be started, so nothing changed. Add 'without calling' to move it anyway."
             return self._ask(now, f"Shall I phone {b['name']} in {lang_name(b['lang'])} and ask to move the {b['service'][:1].lower() + b['service'][1:]}\nfrom {nice(old)}\nto {nice(new)}?\n"

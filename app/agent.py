@@ -164,6 +164,8 @@ SAYS_BOOKED = re.compile(r"\b(is|are|been|you're|i've|i have|now) (now |all |suc
                          r"(予約|ご予約).{0,12}(しました|いたしました|完了|承りました)|(è|stato) (prenotat|confermat)|забронирован|записал|예약(이|을)? ?(되었|완료|했)|is (geboekt|bevestigd)|zarezerwowan|umówion|sudah (dipesan|dijadwalkan)|onaylandı|จองเรียบร้อย", re.I)
 # iPhone call screening answers for the person: "record your name and reason for calling, I'll see if this person is available"
 SCREENING = re.compile(r"reason for calling|(record|state|say) your name|see if this person is available|र[ीि][जझ़]*न फ[ॉो]र|रेकॉर्ड यु\S* नेम", re.I)
+NAME_INTRO = re.compile(r"^\W*(my (full )?name is|name is|मेरा (पूरा )?नाम|माझ[ंेा] (पूर्ण )?नाव|me llamo|mi nombre es|je m'appelle|ich heiße|mein name ist)", re.I)
+BUTS = re.compile(r"\b(but|pero|mais|aber|mas|ma|ama|tapi|maar|ale|но)\b|लेकिन|मगर|पण|但|でも|하지만|แต่", re.I)
 HELLO = re.compile(r"\W*(al+[oóô]|hall?o|हॅलो|हैलो|हेलो)\W*", re.I)
 # A short answer that names the service, as phone hearing writes it
 SAID_SERVICE = (("Tooth pain / emergency", re.compile(r"tooth ?ache|pain|दर्द|दुख", re.I)), ("Dental check-up", re.compile(r"check ?-?up|चेक ?-?अप|चेकअप|तपासणी|जांच|जाँच", re.I)), ("Teeth cleaning", re.compile(r"clean|क्लीन|सफाई|सफ़ाई|स्वच्छता", re.I)), ("Filling", re.compile(r"\bfilling|फिलिंग|फीलिंग", re.I)))
@@ -225,6 +227,7 @@ class Agent:
         self.cancel_doubted = False
         self.has_booking = False    # a booking was made, found or changed in this call
         self.renamed = 0
+        self.stay_on = -1           # the turn in which hanging up was refused: the caller never said they were done
         self.job = None             # set when we phoned this person for the owner (outcall.Job)
         self.full_name = ""         # the longest name we were given for the booking
         self.spelled_turn = -1
@@ -455,6 +458,7 @@ class Agent:
                 return {"ok": True, "instruction": "In ONE short reply, ONLY in the caller's language (no English unless they speak English), tell them: you'll ask the owner and get back to them; nice to meet them; have a good day; bye. Then call end_call."}
             if name == "end_call":
                 if self.live_call and not BYE_WORDS.search(self.last_user):
+                    self.stay_on = self.turn
                     return {"ok": False, "instruction": "The caller has not said goodbye or that they are done. Don't hang up: ask if there is anything else you can help with."}
                 self.ended = True
                 return {"ok": True, "note": "Call is over. Say nothing more; never describe the hang-up."}
@@ -595,13 +599,17 @@ class Agent:
     def _outcall(self, text: str) -> tuple[str, str]:
         """The first steps of such a call, without the model: (what to say, '') or ('', a note for the model)."""
         job, no = self.job, BUT_NO.search(text)
+        # "Yes, but you spell my name wrong": it is them (28 December: she said "wrong person" and hung up)
+        name_wrong = SAID_YES.search(text) and re.search(r"spell|my name|स्पेल|नाम|नाव", text, re.I)
+        real_no = BUT_NO.search(BUTS.sub(" ", text)) and not name_wrong
+        them = SAID_YES.search(text) and not real_no and (name_wrong or not NOT_ME.search(text))
         same = self.lang == job.lang
         if job.phase == "who":
             if outcall.is_machine(text):
                 job.result, self.ended = "voicemail", True
                 self.tool_log.append("end_call")
                 return job.voicemail, ""
-            if not no and not NOT_ME.search(text) and (THATS_ME.search(text) or SAID_YES.search(text) or was_said_strict(job.booking["name"], text)):
+            if them or not no and not NOT_ME.search(text) and (THATS_ME.search(text) or SAID_YES.search(text) or was_said_strict(job.booking["name"], text)):
                 job.phase, job.asked_at = "ask", time.monotonic()
                 return (job.proposal, "") if same else ("", f"(system: it is them. Now say this in {LANGS[self.lang]}: {speech.outcall('en-IN', job, NAME)[1]})")
             job.asked_who += 1
@@ -903,6 +911,8 @@ class Agent:
                 out = speech.polite_you(out)
             if self.turn > 2:
                 out = speech.no_second_welcome(out, NAME)
+            if not self.ended and self.stay_on == self.turn and FAREWELL.search(out):
+                out = speech.not_caught(self.lang)        # "Chicken से nut." is noise, not a goodbye
             if (not self.ended and FAREWELL.search(out) and not out.rstrip().endswith("?") 
                     and ((self.said and speech.ANYTHING_ELSE.search(self.said[-1][1])) or speech.goodbye(self.lang, self.last_user))):
                 self.ended = True            # she said goodbye herself: hang up, don't ask "are you there?" later
@@ -960,6 +970,8 @@ class Agent:
     async def _hear(self, text: str) -> str:
         """Live calls: decide the caller's language from their words (Twilio's own tag is often wrong)
         and set the voice before answering. Returns a short note for Gemini, or ''."""
+        if (spelled(text) or NAME_INTRO.search(text)) and not SPEAK_IN.search(text) and not any(self._asked_for(c) for c in CALL_LANGS):
+            return ""              # letters and names have no language: spelling "Karnsinh" is not Portuguese
         lang, sure = langid.detect(text)
         words, now = langid.size(text), self.lang.split("-")[0]
         asked = next((c for c in CALL_LANGS if c.split("-")[0] != now and self._asked_for(c)), None)
@@ -984,6 +996,8 @@ class Agent:
                     "'confirm' or 'book it' to your last question, check that; otherwise ask them to repeat. Never contact the owner for this.)")
         if not lang or lang == now or sure < 0.9 or words < 3:
             return ""
+        if now == "en" and words < 5 and script_of(text) == "latin" and re.search(r"[\u0900-\u097F]", text):      # "Chicken से nut."
+            return f"(system: speech recognition garbled this. Stay in {LANGS[self.lang]}, say you didn't catch that and ask them to repeat.)"
         # Speech-to-text has no Marathi of its own on this engine and writes it as broken Hindi. If the caller
         # asked for one of the two by name, keep it until they clearly speak the other for two turns.
         if {self.chosen, lang} == {"hi", "mr"} and (
