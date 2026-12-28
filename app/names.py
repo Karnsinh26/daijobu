@@ -67,6 +67,8 @@ def _letter_groups(text: str) -> str:
     """Single letters, as separate words where the caller made a stop: "s I. K e r n s I n h. D e s a I" is not "Sikernsinhdesai"
     (28 December). Two pieces of one name ("k a r n. S I n h, Karnsinh") are joined when the whole word was also said."""
     groups = []
+    # "k a r n s I nh": two letters written together at the end or in the middle still belong to the run
+    text = re.sub(r"(?<![A-Za-z'’])((?:[A-Za-z]\s+){3,})([b-df-hj-np-tv-z]{2})(?![A-Za-z])", lambda m: f"{m[1]}{' '.join(m[2])}", text, flags=re.I)
     for m in re.finditer(r"(?<![A-Za-z'’])(?:[A-Za-z][\s,.\-]+)*[A-Za-z](?![A-Za-z'’])", text):
         gaps = re.findall(r"(?<=[A-Za-z])[\s,.\-]+(?=[A-Za-z])", m[0])
         stops = [g for g in gaps if re.search(r"[.,]", g)]

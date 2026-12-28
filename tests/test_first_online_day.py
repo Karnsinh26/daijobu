@@ -115,7 +115,7 @@ def test_iphone_call_screening(tmp_path, monkeypatch, said):
 
 @pytest.mark.parametrize("text,want", [
     ("My name is Karns here s I. K e r n s I n h.", "Kernsinh"), ("K a r n s I n h. D e s a I.", "Karnsinh Desai"), ("My name is k a r n. S I n h, Karnsinh, Karnsinh, d e s a I, Desai.", "Karnsinh Desai"),
-    ("K a r n s I. N h करनसीह.", "Karnsinh"), ("S. A. N. J. A. Y", "Sanjay"), ("S-A-N-J-A-Y", "Sanjay"), ("S, A, N, J, A, Y", "Sanjay"), ("K e r n s I n h, Kernsinh, Kernesia, D E S A I, Desai.", "Kernsinh Desai"),
+    ("K a r n s I. N h करनसीह.", "Karnsinh"), ("S. A. N. J. A. Y", "Sanjay"), ("My spelling needs k a r n s I nh.", "Karnsinh"), ("at 5 PM", ""), ("S-A-N-J-A-Y", "Sanjay"), ("S, A, N, J, A, Y", "Sanjay"), ("K e r n s I n h, Kernsinh, Kernesia, D E S A I, Desai.", "Kernsinh Desai"),
     ("My name is करनसिर KARNSINH.", "Karnsinh"), ("I want a dental checkup", ""), ("I need a check up at 5", ""), ("I am John", ""), ("OK YES", ""), ("My name is Rahul", "")])
 def test_letters_in_pieces(text, want):
     from app.names import spelled
@@ -136,3 +136,11 @@ def test_noise_is_no_goodbye(tmp_path, monkeypatch):
     a.stay_on = a.turn + 1
     out = asyncio.run(a.reply("Chicken से nut."))
     assert "goodbye" not in out and not a.ended and a.lang == "en-IN"
+
+
+def test_one_misheard_word_keeps_the_language(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch)
+    a.turn = 6
+    assert "Reply only in English" in asyncio.run(a._hear("नाही")) and a.lang == "en-IN"
+    a.turn = 1
+    assert "Reply only in English" not in asyncio.run(a._hear("नमस्ते"))

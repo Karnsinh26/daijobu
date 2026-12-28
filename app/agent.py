@@ -994,6 +994,9 @@ class Agent:
         if LANG_SCRIPT.get(self.lang) not in (None, "latin") and script_of(text) == "latin" and words < 3 and not ENGLISH.search(text):
             return (f"(system: speech recognition garbled this short answer. Reply only in {LANGS[self.lang]}. If it sounds like a yes, "
                     "'confirm' or 'book it' to your last question, check that; otherwise ask them to repeat. Never contact the owner for this.)")
+        if self.turn > 3 and words < 3 and LANG_SCRIPT.get(self.lang) in (None, "latin") and script_of(text) != "latin":
+            return (f"(system: one short word in other letters is no change of language. Reply only in {LANGS[self.lang]}. It may be a misheard yes or no "
+                    "to your last question: if you are not sure, ask that question once more. Never contact the owner for this.)")
         if not lang or lang == now or sure < 0.9 or words < 3:
             return ""
         if now == "en" and words < 5 and script_of(text) == "latin" and re.search(r"[\u0900-\u097F]", text):      # "Chicken से nut."
