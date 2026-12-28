@@ -291,6 +291,19 @@ def odd_time(code: str, text: str) -> bool:
     return bool(re.search(r"(?<!\d)\d{1,2}[:.](?!00|30)[0-5]\d(?!\d)|= \d+:(?:15|45)", f"{text} {half_times(code, text)}"))
 
 
+_HAN = {"一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def western_digits(text: str) -> str:
+    """"১১ টায়", "११ वाजता", "十一点半" -> "11 টায়", "11 वाजता", "11点半": the same time in every way of writing numbers."""
+    text = "".join(str(unicodedata.digit(c)) if c.isdigit() and not c.isascii() and unicodedata.digit(c, None) is not None else c for c in text)
+
+    def han(m):
+        w = m[0]
+        return str(10 + _HAN.get(w[1:], 0) if w[0] == "十" else _HAN[w[0]])
+    return re.sub(r"(?:十[一二]?|[一二两兩三四五六七八九])(?=\s*[点點時])", han, text)
+
+
 def clock_times(code: str, text: str) -> list[tuple[int, int]]:
     """Clock times said in a sentence, as (hour, minute) on a 12-hour clock: "चार वाजता", "साडेपाच", "4:30", "5 pm"."""
     plain = unicodedata.normalize("NFC", text).translate(str.maketrans("०१२३४५६७८९", "0123456789"))

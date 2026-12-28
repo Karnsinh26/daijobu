@@ -138,12 +138,12 @@ SPEAK_IN = re.compile(r"\b(?:talk|speak)(?:ing)?\s+in\s+(?!a\b|the\b|an\b|detail
 # The caller's answer starts with a clear yes ("हां, साढ़े बारह चलेगा") and takes nothing back
 SAID_YES = re.compile(r"^\W*(?:(?:yes|हाय|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|बरं|चालेल|चलेगा|fine|all? ?right|"
                       r"s[ií]|sì|claro|correcto|exacto|vale|oui|d'accord|exact|ja|genau|stimmt|richtig|да|верно|конечно|sim|certo|isso|esatto|giusto|evet|tamam|doğru|ya|benar|betul|klopt|tak|zgadza)"
-                      r"(?![\w\u0900-\u0963\u0966-\u097F])|对|對|是的|好的|可以|没错|沒錯|确认|確認|はい|ええ|そうです|네|예|맞|좋아|ใช่|ถูกต้อง|ಹೌದು|ಸರಿ|അതെ|ശരി)", re.I)
+                      r"(?![\w\u0900-\u0963\u0966-\u097F])|对|對|是的|好的|可以|没错|沒錯|确认|確認|はい|ええ|そうです|네|예|맞|좋아|ใช่|ถูกต้อง|ಹೌದು|ಸರಿ|അതെ|ശരി|হ্যাঁ|হাঁ|হ্যা|ঠিক|હા|ਹਾਂ|అవును|సరే|نعم|أجل|ہاں|جی)", re.I)
 BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako|pero|cambi\w*|non|mais|nein|nicht|aber|нет|не|но|não|mas|ma|hayır|ama|değil|tidak|bukan|tapi|nee|niet|maar|nie|ale)\b|"
-                    r"नहीं|नही|लेकिन|मगर|रुक|बदल|नाही|नको|पण|थांब|不是|不对|不對|但|等|いいえ|違|でも|ちょっと|아니|하지만|잠깐|ไม่|แต่|ಇಲ್ಲ|ಆದರೆ|ഇല്ല|പക്ഷേ", re.I)
+                    r"नहीं|नही|लेकिन|मगर|रुक|बदल|नाही|नको|पण|थांब|不是|不对|不對|但|等|いいえ|違|でも|ちょっと|아니|하지만|잠깐|ไม่|แต่|ಇಲ್ಲ|ಆದರೆ|ഇല്ല|പക്ഷേ|(?<!\S)না(?!\S)|কিন্তু|નહીં|(?<!\S)ના(?!\S)|પણ|ਨਹੀਂ|ਪਰ|కాదు|వద్దు|కానీ|(?<!\S)لا(?!\S)|لكن|نہیں|لیکن", re.I)
 
 # "11 बजे", "11点", "11時", "11 Uhr", "11h", "at 11": a full hour said without ":00"
-FULL_HOUR = re.compile(r"(?<![\d:.])(\d{1,2})(?=\s*(?:बजे|वाजता|वाजे|時(?!間|\d|半)|点(?!\d|半)|點(?!\d|半)|시(?!간|\s*\d|\s*반)|uhr\b|uur\b|h\b(?!\s*\d)|o'clock|[ap]\.?m\b|ಗಂಟೆ|മണി|น\.))"
+FULL_HOUR = re.compile(r"(?<![\d:.])(\d{1,2})(?=\s*(?:बजे|वाजता|वाजे|時(?!間|\d|半)|点(?!\d|半)|點(?!\d|半)|시(?!간|\s*\d|\s*반)|uhr\b|uur\b|h\b(?!\s*\d)|o'clock|[ap]\.?m\b|ಗಂಟೆ|മണി|น\.|টা|વાગ્યે|વાગે|ਵਜੇ|గంటల|بجے|صباح|مساء))"
                        r"|\b(?:at|alle|às|as|a las|um|om|saat|pukul|jam|o|в)\s+(\d{1,2})(?![\d:.]*\d|\s*(?:h\b|uhr|uur|[ap]\.?m\b|o'clock))", re.I)
 TWO_TIMES = re.compile(r"\d{1,2}(?:[:.]\d{2})?\s*(?:,|or|या|किंवा|o|u|ou|oder|или|e|of|lub|veya|atau|或|还是|か|または|또는|หรือ|ಅಥವಾ|അല്ലെങ്കിൽ)\s*(?:a las |às |à |um |om |alle )?\d{1,2}(?=\s*(?:बजे|वाजता|[:.]\d{2}|時|点|點|시|uhr|uur|h\b|[ap]\.?m|\W*$))", re.I)
 
@@ -161,7 +161,8 @@ SAYS_TAKEN = re.compile(r"(not|isn'?t|no longer) (available|free)|unavailable|al
 # "Your appointment is booked" in the call languages. On 28 December she said it after an unclear answer, before any booking.
 SAYS_BOOKED = re.compile(r"\b(is|are|been|you're|i've|i have|now) (now |all |successfully )?(booked|confirmed|scheduled|set)\b|नोंदवल|बुक (कर दी|कर दिया|हो गई|हो गया|केल|झाल)|(पक्की|नक्की|निश्चित|कन्फर्म) (है|हो गई|कर दी|झाली|केली|आहे)|"
                          r"(está|queda|ha sido|he) (reservad|confirmad|agendad)|(est|c'est|ai) (bien )?(réservé|confirmé)|ist (gebucht|bestätigt|eingetragen)|habe .{0,40}(gebucht|eingetragen)|está (marcad|confirmad|agendad)|"
-                         r"(予約|ご予約).{0,12}(しました|いたしました|完了|承りました)|(è|stato) (prenotat|confermat)|забронирован|записал|예약(이|을)? ?(되었|완료|했)|is (geboekt|bevestigd)|zarezerwowan|umówion|sudah (dipesan|dijadwalkan)|onaylandı|จองเรียบร้อย", re.I)
+                         r"(予約|ご予約).{0,12}(しました|いたしました|完了|承りました)|(è|stato) (prenotat|confermat)|забронирован|записал|예약(이|을)? ?(되었|완료|했)|is (geboekt|bevestigd)|zarezerwowan|umówion|sudah (dipesan|dijadwalkan)|onaylandı|จอง\S*เรียบร้อย|(নিশ্চিত|বুক|কনফার্ম)\s*(করা\s*)?(হয়েছে|হয়ে গেছে|করেছি)|(બુક|કન્ફર્મ)\s*(થઈ|કરી)|(ਬੁੱਕ|ਪੱਕੀ)\s*(ਹੋ|ਕਰ)|బుక్ (అయింది|చేశాను|చేయబడింది)|(ಬುಕ್|ಕಾಯ್ದಿರಿಸ)\S* (ಆಗಿದೆ|ಮಾಡ)|ബുക്ക് ചെയ്തു|"
+                         r"已(经|經)?(为您|為您|帮您)?(预约|預約|预订|確認|确认)|预约(好了|成功)|(تم|لقد تم) (ال)?(حجز|تأكيد)|بک (ہو گئی|ہو گیا|کر دی)", re.I)
 # iPhone call screening answers for the person: "record your name and reason for calling, I'll see if this person is available"
 SCREENING = re.compile(r"reason for calling|(record|state|say) your name|see if this person is available|र[ीि][जझ़]*न फ[ॉो]र|रेकॉर्ड यु\S* नेम", re.I)
 NAME_INTRO = re.compile(r"^\W*(my (full )?name is|name is|मेरा (पूरा )?नाम|माझ[ंेा] (पूर्ण )?नाव|me llamo|mi nombre es|je m'appelle|ich heiße|mein name ist)", re.I)
@@ -349,7 +350,7 @@ class Agent:
                 gate_ok = self.pending is not None and self.pending[0] == key and self.pending[1] < self.turn
                 if not gate_ok and a.get("caller_confirmed") and (self._read_back_earlier(t) or self._caller_restated(t, a["name"])):
                     gate_ok = True   # we already read this exact time back to the caller in an earlier turn
-                if not gate_ok and self.live_call and self._read_back_earlier(t) and SAID_YES.search(self.last_user) and not BUT_NO.search(self.last_user):
+                if not gate_ok and self._read_back_earlier(t) and SAID_YES.search(self.last_user) and not BUT_NO.search(self.last_user):
                     gate_ok = a["caller_confirmed"] = True      # we asked about this time and they said yes: don't ask again
                 if not a.get("caller_confirmed") or not gate_ok:
                     if not a.get("caller_confirmed") and not a.get("name_corrected") and self.spelled_turn != self.turn and self.said and self.said[-1][0] == self.turn - 1 and self._read_back_earlier(t) \
@@ -822,7 +823,6 @@ class Agent:
     def _read_back_earlier(self, t) -> bool:
         """Did we already ask the caller about exactly this one time? Then a yes books it, in every language."""
         pats = self._time_pats(t)
-        plain = str.maketrans("०१२३४५६७८९", "0123456789")
         full = {str(t.hour), str(t.hour % 12 or 12)}
 
         def asked(text):
@@ -830,7 +830,7 @@ class Agent:
             if len(set(re.findall(r"\d{1,2}[:.]\d{2}", text)) | set(hours)) > 1 or TWO_TIMES.search(text):
                 return False                                                     # "10:00, 10:30 or 11:00" is an offer
             return any(re.search(rf"(?<!\d){re.escape(p)}(?!\d)", text) for p in pats) or (t.minute == 0 and bool(full & set(hours)))
-        return any(turn < self.turn and asked(text.translate(plain)) for turn, text in self.said)
+        return any(turn < self.turn and asked(speech.western_digits(text)) for turn, text in self.said)
 
     def _said_today(self) -> bool:
         """The caller already heard us say "today" (or today's date) and went on with the booking."""
@@ -1107,7 +1107,7 @@ class Agent:
             self.last_heard = (odd, self.turn)
         self.history.append(types.Content(role="user", parts=[types.Part(text=f"{user_text}\n{note}".strip())]))
         spoken = []      # text said earlier in this turn (e.g. before end_call)
-        nudged = reread = relang = recheck = honest = slot = falsely = False
+        nudged = reread = relang = recheck = honest = slot = falsely = digits = False
         for _ in range(6):  # allow a few tool rounds
             content = None
             for _try in range(3):  # Gemini occasionally returns an empty reply — retry
@@ -1139,7 +1139,24 @@ class Agent:
                         "(system: not said yet. You may only call a time taken after the calendar says so. Call check_availability now with the day "
                         "AND the exact time the caller asked for (once for each time, if they named more than one), then answer from its result.)")]))
                     continue
-                if self.live_call and not self.job and not self.has_booking and SAYS_BOOKED.search(out) and not re.search(r"[?？]", out.split(".")[0]):
+                if (not digits and self.lang[:2] not in ("en", "hi", "mr") and not self.has_booking and not self.pending and re.search(r"[?？؟]\s*$", out)
+                        and re.search(r"\d", speech.western_digits(self.last_user)) and not re.search(r"\d", speech.western_digits(out))):
+                    # "সকাল এগারোটা ... ঠিক আছে?": a time in words can't be checked against their yes
+                    digits, spoken = True, []
+                    self.history.pop()
+                    self.history.append(types.Content(role="user", parts=[types.Part(text=
+                        "(system: not said yet. If you know name, service, day and time, call book_appointment now with caller_confirmed=false, then read ALL of them back in one question "
+                        "with the time in digits (11:00). If something is missing, ask for that in one short question.)")]))
+                    continue
+                if self._booking_pending(self.turn) and SAID_YES.search(self.last_user) and not falsely and self.lang[:2] not in ("en", "hi", "mr"):
+                    # They said yes, but it could not be booked yet: here the model likes to say "done!" in any language
+                    falsely, spoken = True, []
+                    self.history.pop()
+                    self.history.append(types.Content(role="user", parts=[types.Part(text=
+                        "(system: not said yet. NOTHING IS BOOKED. Never say it is booked, confirmed, completed or successful. Say only ONE question that reads back name, service, "
+                        "day and time (time in digits) and asks if it is right.)")]))
+                    continue
+                if not self.job and not self.has_booking and SAYS_BOOKED.search(out) and not re.search(r"[?？]", out.split(".")[0]):
                     self.history.pop()
                     if not falsely:
                         falsely, spoken = True, []

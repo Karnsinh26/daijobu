@@ -144,3 +144,32 @@ def test_one_misheard_word_keeps_the_language(tmp_path, monkeypatch):
     assert "Reply only in English" in asyncio.run(a._hear("नाही")) and a.lang == "en-IN"
     a.turn = 1
     assert "Reply only in English" not in asyncio.run(a._hear("नमस्ते"))
+
+
+@pytest.mark.parametrize("ask,yes,at", [("অনিক রায়, আগামীকাল সকাল ১১ টায় দাঁতের চেক-আপের জন্য আপনার অ্যাপয়েন্টমেন্ট কি নিশ্চিত করব?", "হ্যাঁ, ঠিক আছে", "11:00"),
+                                        ("请问李娜女士，您是预约明天上午十一点的牙科检查吗？", "对", "11:00"), ("明天下午两点半，对吗？", "对", "14:30"), ("明日の十一時でよろしいですか？", "はい", "11:00"),
+                                        ("उद्या सकाळी ११ वाजता, बरोबर आहे का?", "हो", "11:00")])
+def test_times_in_every_number_system(tmp_path, monkeypatch, ask, yes, at):
+    from app.agent import BUT_NO
+    from app.booking import parse_time
+    a = call(tmp_path, monkeypatch)
+    a.turn, a.said = 2, [(1, ask)]
+    assert a._read_back_earlier(parse_time(at)) and not a._read_back_earlier(parse_time("16:00"))
+    assert SAID_YES.search(yes) and not BUT_NO.search(yes)
+
+
+@pytest.mark.parametrize("text,yes", [("অনিক রায়, আগামীকাল ২৯শে ডিসেম্বর সকাল ১১ টায় দাঁতের চেক-আপের অ্যাপয়েন্টমেন্ট নিশ্চিত করা হয়েছে।", True), ("您的牙科检查已经预约在明天上午11:00。", True),
+                                      ("আপনার অ্যাপয়েন্টমেন্ট কি নিশ্চিত করব?", False), ("您是预约明天上午十一点的牙科检查吗？", False), ("我没有找到这个预约", False)])
+def test_says_booked_in_more_languages(text, yes):
+    assert bool(SAYS_BOOKED.search(text)) is yes
+
+
+def test_chat_may_not_say_booked_either(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, replies=["Your appointment is booked.", "Is 11:00 right?"])
+    a.live_call = False
+    assert "right?" in asyncio.run(a.reply("Hmm"))
+
+
+def test_time_written_as_a_word_is_asked_again_in_digits(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, "es-ES", replies=["Ana, revisión a las once. ¿Correcto?", "Ana, revisión, mañana a las 11:00. ¿Correcto?"])
+    assert "11:00" in asyncio.run(a.reply("Soy Ana, quiero una revisión mañana a las 11"))
