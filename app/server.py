@@ -146,7 +146,7 @@ GREETING = "Hello! Thanks for calling. I'm Daijobu, the clinic's assistant. You 
 # app/langid.py tells the two apart. The Marathi-only engine often returned nothing for up to a minute
 # on our calls, and it can't hear callers who mix in Hindi or English.
 MULTI = {"en", "es", "fr", "de", "hi", "ru", "pt", "ja", "it", "nl", "mr"}
-HINTS = os.getenv("CALL_HINTS", "Daijobu,Sunrise Dental,Karnsinh,Desai,Rahul,Sharma,Abhishek,María López,check-up,Sunday,रविवार,सोमवार,Marathi,मराठी,Hindi,हिंदी,रद्द,सव्वीस,3 PM")
+HINTS = os.getenv("CALL_HINTS", "Daijobu,Sunrise Dental,Karnsinh,Desai,Rahul,Sharma,Abhishek,María López,check-up,रविवार,सोमवार,Marathi,मराठी,Hindi,हिंदी,रद्द,सव्वीस,3 PM")
 
 # Speech recognition per language, from Twilio's Conversation Relay defaults table.
 # Deepgram added its own models for these during 2026. Twilio's table still lists Google for them, so we ask for

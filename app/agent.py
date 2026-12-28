@@ -7,7 +7,7 @@ from google.genai import types
 from .booking import OPEN, SLOT_MINUTES, SERVICES, AppointmentBook, parse_day, parse_time
 from .prompt import CALL_LANGS, LANGS, system_prompt
 from . import langid, outcall, speech
-from .names import _fits, corrected, same_person, spelled, surname_too, understand, was_said, was_said_strict
+from .names import _fits, corrected, same_person, spelled, surname_too, understand, was_said, was_said_strict, without_titles
 from .business import FALLBACK_LINE, NAME, TZ
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -136,7 +136,7 @@ OWNER_WORDS = re.compile(r"\b(owner|doctor|dentist|manager|human|person|someone|
 SPEAK_IN = re.compile(r"\b(?:talk|speak)(?:ing)?\s+in\s+(?!a\b|the\b|an\b|detail|private|person|future)\w+", re.I)
 
 # The caller's answer starts with a clear yes ("हां, साढ़े बारह चलेगा") and takes nothing back
-SAID_YES = re.compile(r"^\W*(?:(?:yes|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|बरं|चालेल|चलेगा|fine|all? ?right|"
+SAID_YES = re.compile(r"^\W*(?:(?:yes|हाय|aj[aá]|aha|yeah|yep|yup|ok|okay|sure|correct|right|ha|haa|haan|han|ji|jee|हाँ|हां|हा|जी|अच्छा|ठीक|सही|बिल्कुल|हो|होय|बरोबर|बरं|चालेल|चलेगा|fine|all? ?right|"
                       r"s[ií]|sì|claro|correcto|exacto|vale|oui|d'accord|exact|ja|genau|stimmt|richtig|да|верно|конечно|sim|certo|isso|esatto|giusto|evet|tamam|doğru|ya|benar|betul|klopt|tak|zgadza)"
                       r"(?![\w\u0900-\u0963\u0966-\u097F])|对|對|是的|好的|可以|没错|沒錯|确认|確認|はい|ええ|そうです|네|예|맞|좋아|ใช่|ถูกต้อง|ಹೌದು|ಸರಿ|അതെ|ശരി)", re.I)
 BUT_NO = re.compile(r"\b(no|not|but|wait|change|instead|nahi|nako|pero|cambi\w*|non|mais|nein|nicht|aber|нет|не|но|não|mas|ma|hayır|ama|değil|tidak|bukan|tapi|nee|niet|maar|nie|ale)\b|"
@@ -157,6 +157,17 @@ SAYS_TAKEN = re.compile(r"(not|isn'?t|no longer) (available|free)|unavailable|al
                         r"(उपलब्ध|रिकाम[ीा]|मोकळ[ीा]|खाली|फ्री|शिल्लक) ना?ही"
                         r"|no (está|hay|es) (disponible|libre)|ocupad[oa]|(pas|plus) (disponible|libre)|nicht (mehr )?(frei|verfügbar)|belegt|não está (disponível|livre)|non è (disponibile|liber[oa])|"
                         r"niet (meer )?(beschikbaar|vrij)|niedostępn|zajęt|müsait değil|dolu\b|tidak (tersedia|kosong)|занят|недоступ|空いて(い)?(ない|ません)|埋まって|예약이? ?(다 )?찼|불가능|ไม่ว่าง", re.I)
+
+# "Your appointment is booked" in the call languages. On 28 December she said it after an unclear answer, before any booking.
+SAYS_BOOKED = re.compile(r"\b(is|are|been|you're|i've|i have|now) (now |all |successfully )?(booked|confirmed|scheduled|set)\b|नोंदवल|बुक (कर दी|कर दिया|हो गई|हो गया|केल|झाल)|(पक्की|नक्की|निश्चित|कन्फर्म) (है|हो गई|कर दी|झाली|केली|आहे)|"
+                         r"(está|queda|ha sido|he) (reservad|confirmad|agendad)|(est|c'est|ai) (bien )?(réservé|confirmé)|ist (gebucht|bestätigt|eingetragen)|habe .{0,40}(gebucht|eingetragen)|está (marcad|confirmad|agendad)|"
+                         r"(予約|ご予約).{0,12}(しました|いたしました|完了|承りました)|(è|stato) (prenotat|confermat)|забронирован|записал|예약(이|을)? ?(되었|완료|했)|is (geboekt|bevestigd)|zarezerwowan|umówion|sudah (dipesan|dijadwalkan)|onaylandı|จองเรียบร้อย", re.I)
+# iPhone call screening answers for the person: "record your name and reason for calling, I'll see if this person is available"
+SCREENING = re.compile(r"reason for calling|(record|state|say) your name|see if this person is available|र[ीि][जझ़]*न फ[ॉो]र|रेकॉर्ड यु\S* नेम", re.I)
+HELLO = re.compile(r"\W*(al+[oóô]|hall?o|हॅलो|हैलो|हेलो)\W*", re.I)
+# A short answer that names the service, as phone hearing writes it
+SAID_SERVICE = (("Tooth pain / emergency", re.compile(r"tooth ?ache|pain|दर्द|दुख", re.I)), ("Dental check-up", re.compile(r"check ?-?up|चेक ?-?अप|चेकअप|तपासणी|जांच|जाँच", re.I)), ("Teeth cleaning", re.compile(r"clean|क्लीन|सफाई|सफ़ाई|स्वच्छता", re.I)), ("Filling", re.compile(r"\bfilling|फिलिंग|फीलिंग", re.I)))
+WEEKDAY = re.compile(r"(sun|mon|tues|wednes|thurs|fri|satur)day|today|tomorrow", re.I)
 
 # The model wrote our name in Marathi letters as "सॅमसंग डेंटल क्लिनिक" (Samsung) on 26 December
 _OUR = r"(?!(?:आमच|आपल|हमार|अपन|इस|या|एक|our|the|a|this|your)\S*\s)"
@@ -212,6 +223,8 @@ class Agent:
         self.pending_lang = None
         self.last_heard = (None, 0)
         self.cancel_doubted = False
+        self.has_booking = False    # a booking was made, found or changed in this call
+        self.renamed = 0
         self.job = None             # set when we phoned this person for the owner (outcall.Job)
         self.full_name = ""         # the longest name we were given for the booking
         self.spelled_turn = -1
@@ -240,6 +253,8 @@ class Agent:
     async def _run_tool(self, name, a):
         self.quick = None
         r = await self._tool(name, a)
+        if any(r.get(k) for k in ("booked", "changed", "bookings", "already_has_this_booking", "corrected", "name_on_booking", "cancelled")):
+            self.has_booking = True
         if self.on_tool:
             self.on_tool(name, a, r)
         return r
@@ -283,7 +298,9 @@ class Agent:
                     r = {"day": d.isoformat(), "time": self._both_clocks(t), "is_free": t in free, **({} if t in free else r)}
                     if t not in free:
                         self.refused_turn = self.turn
-                        r["instruction"] = ("If the caller says they ALREADY HAVE a booking at this time, it may be theirs: call find_my_bookings with their name, "
+                        over = datetime.combine(d, t, TZ) <= datetime.now(TZ)
+                        r["reason"] = "That time is already over." if over else self.book.why_unavailable(d, t) or "Another customer has booked it."
+                        r["instruction"] = ("Give only the reason above, never another one. If the caller says they ALREADY HAVE a booking at this time, it may be theirs: call find_my_bookings with their name, "
                                             "this day and this time. Otherwise say the time is taken and offer free ones.")
                 elif not free:
                     self.refused_turn = self.turn
@@ -300,6 +317,10 @@ class Agent:
                 if self.live_call and not self.spelling and a["name"] not in self.doubted and not was_said(a["name"], [*self.user_texts, self.last_user]):
                     self.doubted.add(a["name"])        # once: a spelled-out name can be right without matching
                     return {"booked": False, "instruction": f"The caller did not say the name {a['name']}. Ask for their name. Only if they really gave it, call this again."}
+                a["name"] = without_titles(a["name"])
+                if self.live_call and WEEKDAY.fullmatch(a["name"].split()[0]) and self.spelled_turn != self.turn and a["name"] not in self.doubted:
+                    self.doubted.add(a["name"])
+                    return {"booked": False, "instruction": f"'{a['name']}' is a misheard name (a day of the week). Ask them to spell their name letter by letter."}
                 a["name"] = " ".join(w.capitalize() if len(w) > 2 and w.isupper() and w.isascii() else w for w in a["name"].split())      # "Swapnil JOSHI"
                 if self.live_call:
                     self._note_spelling(self.last_user)
@@ -358,6 +379,7 @@ class Agent:
                 return self._change(a)
             if name == "correct_name":
                 self._note_spelling(self.last_user)
+                a["new_name"] = without_titles(a["new_name"])
                 d, t = parse_day(a["day"]), parse_time(a["time"])
                 mine = [b for b in self._my_bookings(a.get("name", ""), d, t) if (b["day"], b["time"]) == (d.isoformat(), f"{t:%H:%M}")]
                 waiting = self.pending[0] if self.pending and len(self.pending[0]) == 4 else None
@@ -376,8 +398,8 @@ class Agent:
                 missing = self._missing_surname(new)
                 if missing:
                     return missing
-                adds = len(new.split()) > len(old.split()) and all(was_said(w, [*self.user_texts, self.last_user]) for w in new.split())      # "and my surname is Desai"
-                if self.live_call and self.spelled_turn != self.turn and not adds and (self.spelling or not was_said(a["new_name"], [self.last_user])):
+                adds = len(new.split()) > len(old.split()) and all(any(_fits(o.lower(), w.lower()) for w in new.split()) for o in old.split()) and all(was_said(w, [*self.user_texts, self.last_user]) for w in new.split())      # "and my surname is Desai"
+                if self.live_call and self.spelled_turn != self.turn and not adds and (self.renamed or WEEKDAY.fullmatch(new.split()[0]) or self.spelling or not was_said(a["new_name"], [self.last_user])):
                     self.asked_spelling += 1
                     if self.asked_spelling > 2:       # don't go round and round: the clinic can fix a letter
                         self.asked_spelling = 0
@@ -394,6 +416,7 @@ class Agent:
                 self.pending = None
                 if not self.book.rename(datetime.combine(d, t, TZ).isoformat(), new):
                     return {"corrected": False, "instruction": "Say it didn't work and ask them to repeat the name."}
+                self.renamed += 1
                 if self.live_call:
                     self.quick = speech.name_fixed(self.lang, new, next((w for w in new.split() if w not in old.split()), new.split()[0]), self._spoken_name({"name": new, "name_in_caller_script": a.get("name_in_caller_script", "")}))
                 return {"corrected": True, "name_on_booking": new, "instruction": "Say the corrected name, spell the changed part once, and ask if there is anything else."}
@@ -1021,6 +1044,12 @@ class Agent:
             if self.lang[:2] in ("hi", "mr"):
                 user_text = speech.fix_heard(user_text)
             self.last_user = self.user_texts[-1] = user_text
+            if HELLO.fullmatch(user_text):          # "Hello" on a phone line is often written "Aló": no reason to speak Spanish
+                user_text = self.last_user = self.user_texts[-1] = "Hello." if self.lang[:2] == "en" else user_text
+            if SCREENING.search(user_text) and self.turn <= 4:
+                line = self.job.opening if self.job else f"This is Daijobu from {NAME}, calling about an appointment."
+                self.history += [types.Content(role="user", parts=[types.Part(text=user_text)]), types.Content(role="model", parts=[types.Part(text=line)])]
+                return line
         odd = ""
         if self.live_call and self.lang[:2] in ("en", "hi", "mr") and speech.has_other_indic(user_text) and langid.size(user_text) < 6:
             odd = langid.detect(user_text)[0] or ""       # one short answer in Telugu letters is misheard Hindi; two in a row is a Telugu caller
@@ -1048,6 +1077,10 @@ class Agent:
                 await self._run_tool("end_call", {})
                 self.history.append(types.Content(role="model", parts=[types.Part(text=bye)]))
                 return bye
+        if self.live_call and not self.has_booking and langid.size(user_text) <= 5 and not BUT_NO.search(user_text):
+            named = next((s for s, rx in SAID_SERVICE if rx.search(user_text)), "")
+            if named:
+                note = f"{note}\n(system: they named the service: {named}. That is clear; go on with what is still missing.)".strip()
         if self.live_call and spelled(user_text):
             self._note_spelling(user_text)
             note = f"{note}\n(system: they spelled a name: {self.spelling}. Use exactly this spelling for that part of the name and keep the rest of the name (the surname). If it is for a booking already made, call correct_name now.)".strip()
@@ -1057,7 +1090,7 @@ class Agent:
             self.last_heard = (odd, self.turn)
         self.history.append(types.Content(role="user", parts=[types.Part(text=f"{user_text}\n{note}".strip())]))
         spoken = []      # text said earlier in this turn (e.g. before end_call)
-        nudged = reread = relang = recheck = honest = slot = False
+        nudged = reread = relang = recheck = honest = slot = falsely = False
         for _ in range(6):  # allow a few tool rounds
             content = None
             for _try in range(3):  # Gemini occasionally returns an empty reply — retry
@@ -1089,6 +1122,17 @@ class Agent:
                         "(system: not said yet. You may only call a time taken after the calendar says so. Call check_availability now with the day "
                         "AND the exact time the caller asked for (once for each time, if they named more than one), then answer from its result.)")]))
                     continue
+                if self.live_call and not self.job and not self.has_booking and SAYS_BOOKED.search(out) and not re.search(r"[?？]", out.split(".")[0]):
+                    self.history.pop()
+                    if not falsely:
+                        falsely, spoken = True, []
+                        self.history.append(types.Content(role="user", parts=[types.Part(text=
+                            "(system: not said yet, and NOT TRUE: nothing is booked. If their last message was a yes to your read-back, call book_appointment now with the same details "
+                            "and caller_confirmed=true. If it was unclear, read back name, service, day and time once more and ask if it is right.)")]))
+                        continue
+                    out = speech.not_caught(self.lang)
+                    self.history.append(types.Content(role="model", parts=[types.Part(text=out)]))
+                    return out
                 # "I'll ask the owner. Bye!" after the callback was refused: nobody would ever call them (26 December)
                 refused = self.owner_checked == self.turn and self.owner_told != self.turn
                 if self.live_call and ((self.owner_told < 0 and PROMISE.search(out)) or (refused and FAREWELL.search(out))):

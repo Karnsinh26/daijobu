@@ -1,0 +1,113 @@
+"""What went wrong in the online calls of 28 December."""
+import asyncio
+from datetime import datetime, timedelta
+
+import pytest
+from google.genai import types
+
+from app import outcall
+from app.agent import SAID_YES, SAYS_BOOKED, SCREENING, Agent
+from app.booking import TZ, AppointmentBook
+from app.names import without_titles
+from tests.test_owner_whatsapp import open_days
+
+
+def call(tmp_path, monkeypatch, lang="en-IN", replies=()):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    a = Agent(AppointmentBook(str(tmp_path / "z.db")), caller="client:web-1")
+    a.live_call, a.lang, a.replies, a.day = True, lang, list(replies), open_days(a.book)[0]
+
+    async def model():
+        text = a.replies.pop(0)
+        return types.GenerateContentResponse(candidates=[types.Candidate(content=types.Content(role="model", parts=[types.Part(text=text)]))])
+    a._generate = model
+    return a
+
+
+def book(a, name="Sanjay Desai"):
+    a.turn += 1
+    a.user_texts.append(f"My name is {name}"); a.last_user = a.user_texts[-1]
+    r = asyncio.run(a._run_tool("book_appointment", dict(name=name, service="Dental check-up", day=a.day.isoformat(), time="11:30")))
+    a.said.append((a.turn, a.quick or "")); a.quick = None
+    return r
+
+
+def rename(a, new, said):
+    a.turn += 1
+    a.user_texts.append(said); a.last_user = said
+    return asyncio.run(a._run_tool("correct_name", dict(new_name=new, day=a.day.isoformat(), time="11:30")))
+
+
+def names(a): return [r[0] for r in a.book.all() if r[5] == "booked"]
+
+
+@pytest.mark.parametrize("text", ["हो, धन्यवाद. मी तुमची अपॉइंटमेंट उद्या सकाळी 10 वाजता नोंदवली आहे.", "Your appointment is booked for Tuesday.", "आपकी बुकिंग पक्की है।", "Su cita está confirmada.", "Ihr Termin ist gebucht.", "ご予約を承りました"])
+def test_she_never_says_booked_before_it_is(tmp_path, monkeypatch, text):
+    assert SAYS_BOOKED.search(text)
+    a = call(tmp_path, monkeypatch, replies=[text, "Sanjay, Tuesday at 11:30. Is that right?"])
+    assert "right?" in asyncio.run(a.reply("Hmm hmm")) and not names(a)
+    b = call(tmp_path, monkeypatch, replies=[text, text])
+    assert not SAYS_BOOKED.search(asyncio.run(b.reply("Hmm hmm")))
+
+
+@pytest.mark.parametrize("text", ["Shall I book it?", "क्या मैं बुक कर दूँ?", "बुक करू का?", "Is everything right?", "10 वाजताची वेळ मोकळी आहे."])
+def test_asking_is_not_saying_booked(text):
+    assert not SAYS_BOOKED.search(text)
+
+
+def test_after_a_real_booking_she_may_say_it(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, replies=["Yes, your appointment is booked for 11:30."])
+    assert book(a)["status"] == "needs_caller_confirmation"
+    asyncio.run(a.reply("Yes"))
+    assert names(a) == ["Sanjay Desai"]
+    assert "is booked" in asyncio.run(a.reply("Can you say it again?"))
+
+
+def test_misheard_ho_books(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, "mr-IN")
+    book(a)
+    assert "झालं" in asyncio.run(a.reply("हाय")) and names(a) == ["Sanjay Desai"]
+
+
+def test_titles_are_not_names():
+    assert without_titles("Sanjay Ji Singh") == "Sanjay Singh" and without_titles("Mr. John Smith") == "John Smith" and without_titles("Ji") == "Ji"
+
+
+def test_name_does_not_change_again_and_again(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch)
+    book(a, "Sanjay"); asyncio.run(a.reply("Yes"))
+    assert rename(a, "Sanjay Desai", "My name is Sanjay Desai.")["corrected"]
+    assert not rename(a, "Sanjay Ji Singh", "My name is संजय जी सिंह. I want dental checkup.")["corrected"]
+    assert not rename(a, "Sunday Devi Desai", "Sunday देवी Desai DESAi.")["corrected"]
+    assert names(a) == ["Sanjay Desai"]
+    assert rename(a, "Sanjai Desai", "S A N J A I")["corrected"] and names(a) == ["Sanjai Desai"]
+
+
+def test_a_weekday_is_no_first_name(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch)
+    assert "misheard" in book(a, "Sunday Desai")["instruction"]
+
+
+def test_service_answer_is_understood(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, "hi-IN", ["आपका नाम क्या है?"])
+    asyncio.run(a.reply("Dental checkup."))
+    assert any("named the service: Dental check-up" in (p.text or "") for c in a.history for p in c.parts)
+
+
+def test_a_time_that_is_over_is_not_a_busy_doctor(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch)
+    y = datetime.now(TZ) - timedelta(days=1)
+    r = asyncio.run(a._run_tool("check_availability", dict(day=y.date().isoformat(), time="13:00")))
+    assert r["reason"] == "That time is already over."
+
+
+def test_alo_is_hello(tmp_path, monkeypatch):
+    a = call(tmp_path, monkeypatch, replies=["Hello! How can I help?"])
+    asyncio.run(a.reply("Aló."))
+    assert a.user_texts == ["Hello."]
+
+
+@pytest.mark.parametrize("said", ["If you record your name and reason for calling, I'll see if this person is available.", "इफ यू रेकॉर्ड युवर नेम अँड रीजन फॉर कॉलिंग"])
+def test_iphone_call_screening(tmp_path, monkeypatch, said):
+    a = call(tmp_path, monkeypatch)
+    assert SCREENING.search(said) and not outcall.is_machine(said) and "This is Daijobu" in asyncio.run(a.reply(said))

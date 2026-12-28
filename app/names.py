@@ -52,6 +52,12 @@ _LETTERS = {"ए": "a", "बी": "b", "सी": "c", "डी": "d", "ई": "e",
 _LETTERS = {unicodedata.normalize("NFC", k): v for k, v in _LETTERS.items()}
 
 
+def without_titles(name: str) -> str:
+    """"Sanjay Ji Singh" -> "Sanjay Singh": जी is politeness, not a name."""
+    left = [w for w in name.split() if w.lower().strip(".") not in _TITLES]
+    return " ".join(left) or name
+
+
 def was_said_strict(name: str, text: str) -> bool:
     """"हो, कर्णसिंह बोलतोय": one word of the name was really said."""
     return any(_fits(w, h) for w in _words(name) if len(_sound(w)) > 2 for h in _heard(text))
